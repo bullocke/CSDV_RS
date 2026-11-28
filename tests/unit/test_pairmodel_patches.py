@@ -246,3 +246,14 @@ def test_change_class_from_the_loss_of_cover_beyond_the_background() -> None:
     )
     out = P._finish(frame, P.PatchSettings())
     assert out["change_class"].tolist() == ["clear", "slight", "slight", "unknown"]
+
+
+def test_a_flight_into_the_next_year_takes_the_band_of_its_naip_year() -> None:
+    years = ["2016", "2018", "2021"]
+    dates = ["2016-08-20", "2019-01-12", "2021-09-03"]
+    assert P.layer_year("2016-08-20", years, dates) == "2016"
+    # Flown in January 2019 for the NAIP year 2018.
+    assert P.layer_year("2019-01-12", years, dates) == "2018"
+    # Not when the year before has an image of its own, or no band at all.
+    assert P.layer_year("2019-01-12", years, [*dates, "2018-09-01"]) is None
+    assert P.layer_year("2024-06-01", years, dates) is None

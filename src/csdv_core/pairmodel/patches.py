@@ -575,16 +575,44 @@ def unit_patches(
     ]
 
 
+def layer_year(date: str, years: Sequence[str], dates: Sequence[str]) -> str | None:
+    """The band of a cell layer that belongs to an image date.
+
+    The bands carry the NAIP year. An image is usually flown in that year,
+    but a late flight runs into the next one (Vermont's 2018 imagery is
+    partly dated January 2019). Such a date takes the band of the year
+    before, unless another date of the unit was flown in that year.
+
+    Args:
+        date: Image date, ``YYYY-MM-DD``.
+        years: Band names of the layer.
+        dates: Every image date of the unit.
+
+    Returns:
+        The band name, or None when the layer has no band for the date.
+    """
+    year = date[:4]
+    if year in years:
+        return year
+    before = str(int(year) - 1)
+    if before in years and before not in {d[:4] for d in dates}:
+        return before
+    return None
+
+
 def _layer_sums(layer: Any, unit_map: UnitMap, date_a: str, date_b: str) -> Any:
     """A cell layer at the two dates of an interval, on the map's cells."""
     if layer is None:
         return None
     values, years, transform, epsg = layer
-    if epsg != unit_map.epsg or date_a[:4] not in years or date_b[:4] not in years:
+    dates = sorted({d for name in unit_map.names for d in name.split("_")})
+    year_a = layer_year(date_a, years, dates)
+    year_b = layer_year(date_b, years, dates)
+    if epsg != unit_map.epsg or year_a is None or year_b is None:
         return None
     return (
-        _at_centres(values[years.index(date_a[:4])], transform, unit_map),
-        _at_centres(values[years.index(date_b[:4])], transform, unit_map),
+        _at_centres(values[years.index(year_a)], transform, unit_map),
+        _at_centres(values[years.index(year_b)], transform, unit_map),
     )
 
 
