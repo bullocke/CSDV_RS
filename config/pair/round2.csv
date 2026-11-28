@@ -45,6 +45,10 @@
 # Columns as in config/pair/defoliation.csv. kind: train (hold the unit out,
 # map it, compare), score (hold the unit and the test places out, score the
 # test places), rescore (score the model of another row on this label run).
+# look_nohelene_q3908654 maps the same quad with the model that never saw
+# the Helene quad (holdout_r2_q3508207). reserved_r2_s0 names wind for 75% of
+# the flagged cells of 2022 to 2025 there. If this model names little, the
+# wind of Indiana is carried over from one event.
 run,kind,labels,dates,unit,seed,model,batch,notes,train_args
 holdout_r2_q3708104,train,merged_r2,2,q3708104,0,,yes,West Virginia held out with round 2,--exclude-runs stable_forest
 holdout_r1_q3708104,train,merged_r2,2,q3708104,0,,yes,West Virginia held out: the control,--exclude-runs round2 --exclude-runs stable_forest
@@ -80,3 +84,4 @@ reserved_r2sf_s0,score,merged_r2,2,q4412328,0,,optional,Test places and Oregon h
 look_r2_q3908654,look,merged_r2,2,q3908654,0,reserved_r2_s0,optional,Southern Indiana mapped with the round-2 model of test B,
 reserved_norejsf_s0,score,merged_r2_norej,2,q4412328,0,,optional,Working model 1: round 2 without decision 10 and with stable-forest draws,--hold-role test --run-draws stable_forest=0.15
 reserved_r2_s3_cause,rescore,merged_r2,2,q4412328,3,reserved_r2_s3,optional,Seed 3 of test B scored again for the cause head (agent_confusion.csv),
+look_nohelene_q3908654,look,merged_r2,2,q3908654,0,holdout_r2_q3508207,optional,Southern Indiana mapped with the model trained without the Helene quad,
