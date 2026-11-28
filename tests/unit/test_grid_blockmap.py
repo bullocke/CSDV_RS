@@ -120,3 +120,47 @@ def test_render_model_draws_only_the_cells_of_the_units_box(tmp_path: Path) -> N
     with rasterio.open(rendered["2018_2020"]["prob"]) as src:
         alpha = src.read(4)
     assert (alpha[:, :3] > 0).all() and (alpha[:, 3:] == 0).all()
+
+
+def test_render_model_draws_a_patch_in_the_colour_of_its_cause(tmp_path: Path) -> None:
+    import geopandas as gpd
+    from shapely.geometry import box
+
+    unit = "q0000003"
+    folder = tmp_path / "exports/run_layers" / unit / "default/model"
+    folder.mkdir(parents=True)
+    transform = from_origin(500000, 4300000, 9.6, 9.6)
+    profile = {
+        "driver": "GTiff", "height": 4, "width": 6, "count": 1, "dtype": "uint8",
+        "crs": "EPSG:26916", "transform": transform, "nodata": 255,
+    }  # fmt: skip
+    # Cells of mixed cause: harvest and wind side by side.
+    agent = np.array([[[1, 2, 1, 2, 1, 2]] * 4], dtype=np.uint8)
+    for name, data in (
+        ("prob_forest", np.full((1, 4, 6), 95, dtype=np.uint8)),
+        ("agent", agent),
+    ):
+        with rasterio.open(folder / f"{name}_{unit}.tif", "w", **profile) as dst:
+            dst.write(data)
+            dst.set_band_description(1, "2022-06-21_2025-08-31")
+    # One patch named wind over the four western columns, in the block's CRS,
+    # and one of another interval that must not be drawn.
+    west = box(500000, 4300000 - 4 * 9.6, 500000 + 4 * 9.6, 4300000)
+    layer = gpd.GeoDataFrame(
+        {"interval": ["2022_2025", "2020_2022"], "cause": ["wind", "harvest"]},
+        geometry=[west, box(500000, 4300000 - 40, 500000 + 60, 4300000)],
+        crs=26916,
+    ).to_crs(5070)
+    path = tmp_path / "patches.gpkg"
+    layer.to_file(path, driver="GPKG")
+    cfg = BlockmapConfig((), tmp_path / "site", tmp_path / "exports", patches=path)
+    out = tmp_path / "tmp"
+    out.mkdir()
+    patches = blockmap.read_patches(path)
+    assert patches[1] == "cause"
+    rendered, _ = _render_model(cfg, unit, out, None, patches)
+    with rasterio.open(rendered["2022_2025"]["patch"]) as src:
+        drawn = src.read()
+    assert (drawn[3][:, :4] > 0).all() and (drawn[3][:, 4:] == 0).all()
+    assert drawn[:3, 0, 0].tolist() == [42, 120, 214]  # wind, whatever the cell says
+    assert drawn[:3, 2, 3].tolist() == [42, 120, 214]

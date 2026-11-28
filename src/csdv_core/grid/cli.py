@@ -679,6 +679,12 @@ def check(
 @click.option("--workers", default=4, show_default=True, type=int)
 @click.option("--budget-gb", default=None, type=float, help="Stop above this size.")
 @click.option("--tmp-dir", default=None, type=click.Path(path_type=Path))
+@click.option(
+    "--patches",
+    default=None,
+    type=click.Path(path_type=Path, exists=True, dir_okay=False),
+    help="patches.gpkg of the block: adds a layer with one cause per patch.",
+)
 @click.option("--overwrite", is_flag=True, help="Cut layers again that exist.")
 @click.option(
     "--overwrite-model",
@@ -699,6 +705,7 @@ def webmap_cmd(
     workers: int,
     budget_gb: float | None,
     tmp_dir: Path | None,
+    patches: Path | None,
     overwrite: bool,
     overwrite_model: bool,
 ) -> None:
@@ -725,6 +732,7 @@ def webmap_cmd(
                 workers=workers,
                 budget_gb=budget_gb,
                 tmp_dir=tmp_dir,
+                patches=patches,
                 overwrite=overwrite,
                 overwrite_model=overwrite_model,
             )

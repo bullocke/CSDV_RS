@@ -78,6 +78,9 @@ class BlockmapConfig:
             the projection is larger. None for no limit.
         tmp_dir: Folder for the mosaics, removed at the end. Default
             ``_tmp`` in the page folder.
+        patches: The patch layer of the block (``patches.gpkg`` of ``csdv
+            pair patches``), or None. With it the page has a third layer of
+            the model: every patch in the colour of its one cause.
         overwrite: Cut layers again whose tiles exist.
         overwrite_model: Cut the layers of the model again and keep the
             images, for a block that was mapped again.
@@ -98,6 +101,7 @@ class BlockmapConfig:
     workers: int = 4
     budget_gb: float | None = None
     tmp_dir: Path | None = None
+    patches: Path | None = None
     overwrite: bool = False
     overwrite_model: bool = False
 
@@ -220,13 +224,63 @@ def _interval_key(description: str) -> str:
     return f"{first[:4]}_{second[:4]}"
 
 
+def read_patches(path: Path) -> tuple[Any, str]:
+    """The patch layer of a block and the column that holds a patch's cause.
+
+    The cause of the event is drawn when the layer has one (``event_cause``),
+    the cause of the patch otherwise.
+    """
+    import geopandas as gpd
+
+    layer = gpd.read_file(path)
+    column = "event_cause" if "event_cause" in layer.columns else "cause"
+    return layer[["interval", column, "geometry"]], column
+
+
+def _patch_codes(
+    patches: Any,
+    column: str,
+    key: str,
+    shape: tuple[int, int],
+    transform: Any,
+    crs: Any,
+) -> np.ndarray:
+    """Cause code of the patch that holds each cell centre, 0 outside patches."""
+    from rasterio.features import rasterize
+    from rasterio.transform import array_bounds
+    from rasterio.warp import transform_bounds
+
+    from csdv_core.pairmodel.data import AGENT_NAMES
+
+    box = transform_bounds(crs, patches.crs, *array_bounds(*shape, transform))
+    part = patches.cx[box[0] : box[2], box[1] : box[3]]
+    part = part[part["interval"] == key]
+    codes = {name: code for code, name in enumerate(AGENT_NAMES, start=1)}
+    shapes = [
+        (geometry, codes[name])
+        for geometry, name in zip(part.geometry.to_crs(crs), part[column])
+        if name in codes
+    ]
+    if not shapes:
+        return np.zeros(shape, dtype=np.uint8)
+    return rasterize(
+        shapes, out_shape=shape, transform=transform, fill=0, dtype="uint8"
+    )
+
+
 def _render_model(
     cfg: BlockmapConfig,
     unit: str,
     tmp: Path,
     bbox_4326: tuple[float, float, float, float] | None = None,
+    patches: tuple[Any, str] | None = None,
 ) -> tuple[dict[str, dict[str, Path]], dict[str, str]]:
     """RGBA rasters of one unit's map: per interval a probability and a cause.
+
+    With ``patches`` (the layer and its cause column, from
+    :func:`read_patches`) a third raster per interval, ``patch``, draws every
+    patch in the colour of its cause, so that an event is not a mix of the
+    causes of its cells.
 
     With ``bbox_4326`` only the cells whose centre lies in that box are
     drawn. The maps of adjoining quads overlap by a few hundred metres, and
@@ -235,8 +289,8 @@ def _render_model(
     cut (:func:`csdv_core.pairmodel.patches.owned_cells`).
 
     Returns:
-        ``{interval key: {"prob": path, "cause": path}}`` and the image date
-        of every year the map names.
+        ``{interval key: {"prob": path, "cause": path, "patch": path}}`` and
+        the image date of every year the map names.
     """
     import rasterio
 
@@ -264,6 +318,7 @@ def _render_model(
         }
         names = list(src.descriptions)
         prob = src.read()
+        own = None
         if bbox_4326 is not None:
             from csdv_core.pairmodel.patches import UnitMap, owned_cells
 
@@ -305,6 +360,21 @@ def _render_model(
             paths["cause"] = tmp / f"{unit}_cause_{key}.tif"
             with rasterio.open(paths["cause"], "w", **profile) as dst:
                 dst.write(cause)
+        if patches is not None:
+            codes = _patch_codes(
+                *patches, key, share.shape, profile["transform"], profile["crs"]
+            )
+            if own is not None:
+                codes[~own] = 0
+            drawn = np.zeros((4, *share.shape), dtype=np.uint8)
+            for code, colour in AGENT_COLOURS.items():
+                hit = codes == code
+                for i in range(3):
+                    drawn[i][hit] = colour[i]
+                drawn[3][hit] = 235
+            paths["patch"] = tmp / f"{unit}_patch_{key}.tif"
+            with rasterio.open(paths["patch"], "w", **profile) as dst:
+                dst.write(drawn)
         written[key] = paths
     return written, dates
 
@@ -368,9 +438,10 @@ def build_blockmap(cfg: BlockmapConfig) -> BlockmapResult:
     info: dict[str, dict[str, Any]] = {}
     by_interval: dict[str, dict[str, list[Path]]] = {}
     without_map: list[str] = []
+    patches = read_patches(Path(cfg.patches)) if cfg.patches else None
     for unit in units:
         box = unit.bbox_4326 if unit.kind == "cell" else None
-        rendered, dates = _render_model(cfg, unit.unit_id, tmp, box)
+        rendered, dates = _render_model(cfg, unit.unit_id, tmp, box, patches)
         note = _model_dir(cfg, unit.unit_id) / "checkpoint.txt"
         info[unit.unit_id] = {
             "dates": dates,
@@ -475,6 +546,7 @@ def build_blockmap(cfg: BlockmapConfig) -> BlockmapResult:
         "years": drawn_years,
         "intervals": intervals,
         "kinds": kinds,
+        "patch_cause": patches[1] if patches else None,
         "tile_px": TILE_PX,
         "min_zoom": cfg.min_zoom,
         "naip_zoom": cfg.naip_zoom,

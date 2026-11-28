@@ -96,6 +96,10 @@
     ["wrong_cause", "Wrong cause"], ["wrong_date", "Wrong interval"],
     ["seam", "Seam between quads"], ["good", "Good"], ["other", "Other"]];
   const KIND_NAMES = { cause: "Cause", prob: "Probability" };
+  if (P.kinds.includes("patch")) {
+    KIND_NAMES.patch = "Cause of the patch";
+    KIND_NAMES.cause = "Cause of the cell";
+  }
 
   document.title = P.title;
   $("title").textContent = P.title;
@@ -125,7 +129,8 @@
   }
 
   const state = { year: null, interval: P.intervals[P.intervals.length - 1] || null,
-    kind: P.kinds.includes("cause") ? "cause" : (P.kinds[0] || null), shown: true,
+    kind: P.kinds.includes("patch") ? "patch"
+      : P.kinds.includes("cause") ? "cause" : (P.kinds[0] || null), shown: true,
     quads: true, noting: false };
   let naipLayer = null, modelLayer = null;
 
@@ -191,11 +196,22 @@
     row.appendChild(document.createTextNode(text));
     legend.appendChild(row);
   }
+  if (P.kinds.includes("patch")) {
+    const p = document.createElement("p");
+    p.className = "muted";
+    p.textContent = "Cause of the patch: every patch of the patch layer in the colour of its one cause, " +
+      (P.patch_cause === "event_cause"
+        ? "the leading cause of the patches that lie together."
+        : "the cause most of its cells carry.") +
+      " A patch reaches out to cells of 50% or more around a core of " + P.threshold + "%.";
+    legend.appendChild(p);
+  }
   if (P.kinds.includes("cause")) {
     const p = document.createElement("p");
     p.className = "muted";
-    p.textContent = "Cause: the cause the model names where its probability of canopy loss is " +
-      P.threshold + "% or more. Forest only.";
+    p.textContent = (P.kinds.includes("patch") ? "Cause of the cell" : "Cause") +
+      ": the cause the model names where its probability of canopy loss is " +
+      P.threshold + "% or more. Forest only. The colours are the same.";
     legend.appendChild(p);
     for (const c of P.causes)
       key("rgb(" + c.rgb.join(",") + ")", c.name.replace(/_/g, " "));

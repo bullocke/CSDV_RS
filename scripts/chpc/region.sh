@@ -28,7 +28,10 @@
 #       time limit is CSDV_REGION_PAGE_HOURS (default 24). A job that ran
 #       out of time is given again: finished layers are kept.
 #       --model-only cuts the model's layers again and keeps the images,
-#       after a remap or a change of how the model is drawn (minutes).
+#       after a remap, a new patch layer, or a change of how the model is
+#       drawn (minutes). When $CSDV_EXPORT_DIR/blocks/FOLDER/patches.gpkg
+#       exists (region.sh patches ... --page FOLDER), the page also draws
+#       every patch in the colour of its one cause.
 #   scripts/chpc/region.sh patches NAME... [--page FOLDER] [--previous] [--dry-run]
 #       The maps of all the names as one layer of patches (`csdv pair
 #       patches`, one CPU job of minutes): patches.gpkg and patches.csv with
@@ -212,6 +215,14 @@ MSG
             --tmp-dir "$CSDV_EXPORT_DIR/checks/blockmap_tmp/$PAGE")
         for name in "${BATCHES[@]}"; do CMD+=(--batch "config/grid/$name.csv"); done
         ((MODEL_ONLY)) && CMD+=(--overwrite-model)
+        # With the patch layer of the block the page also draws one cause per
+        # patch. Make the layer first (region.sh patches ... --page FOLDER).
+        LAYER="$CSDV_EXPORT_DIR/blocks/$PAGE/patches.gpkg"
+        if [[ -f "$LAYER" ]]; then
+            CMD+=(--patches "$LAYER")
+        else
+            echo "No patch layer at $LAYER: the page draws the cause of cells only."
+        fi
         if ((${#DRY[@]})); then
             printf 'would submit:'; printf ' %q' "${CMD[@]}"; echo
         else
