@@ -49,8 +49,9 @@
 # NAME defaults to indiana_block.
 #
 # The block step prints the free space first. A quad of 7.5 minutes takes
-# about 12 GB (mosaics and height models of all years), which stay on disk
-# because a later remap reads the mosaics.
+# 12 to 23 GB (mosaics and height models of all years: 12 GB in Indiana,
+# 18.5 GB in North Carolina, 23 GB in Vermont with eight years), which stay
+# on disk because a later remap reads the mosaics.
 #
 # Settings, all in scripts/chpc/env.sh: CSDV_SBATCH_CPU and CSDV_GPU_POOLS,
 # as for scripts/chpc/round2.sh.
@@ -144,7 +145,7 @@ case "$STEP" in
         df -h "$CSDV_DATA_ROOT" ${CSDV_REGION_STORE:+"$CSDV_REGION_STORE"} | tail -n +1
         TOTAL=0
         for name in "${BATCHES[@]}"; do TOTAL=$((TOTAL + $(units "$name" | wc -l))); done
-        echo "${#BATCHES[@]} batches, $TOTAL quads, about $((TOTAL * 12)) GB when all are new."
+        echo "${#BATCHES[@]} batches, $TOTAL quads, about $((TOTAL * 20)) GB when all are new (12 to 23 GB a quad)."
         echo "Model: $CKPT"
         echo
         for name in "${BATCHES[@]}"; do
