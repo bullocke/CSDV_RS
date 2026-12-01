@@ -406,6 +406,67 @@ def queue_status(name: str, run_tag: str, problems: bool) -> None:
     )
 
 
+@grid.command("local-unit", context_settings={"max_content_width": 100})
+@click.option("--label", required=True, help="Unit label. The unit is p_<label>.")
+@click.option("--lonlat", nargs=2, type=float, required=True, help="LON LAT.")
+@click.option(
+    "--buffer-km", required=True, type=float, help="Half-width of the box, km."
+)
+@click.option("--years", default=None, help="Comma-separated NAIP years.")
+@click.option("--start-year", default=2010, show_default=True, type=int)
+@click.option("--min-coverage", default=0.9, show_default=True, type=float)
+@click.option("--min-years", default=2, show_default=True, type=int)
+@click.option("--run-tag", default="default", show_default=True)
+@click.option("--notes", default="", help="Free-text notes for the unit record.")
+@click.option("--figures", is_flag=True, help="Write the figures of the run.")
+def local_unit(
+    label: str,
+    lonlat: tuple[float, float],
+    buffer_km: float,
+    years: str | None,
+    start_year: int,
+    min_coverage: float,
+    min_years: int,
+    run_tag: str,
+    notes: str,
+    figures: bool,
+) -> None:
+    """Make a point unit on this machine, with no Slurm job and no GPU.
+
+    The height models are read from the public NAIP-CHM archive as windows of
+    the box. Detection and export then run as on CHPC. No NAIP is kept on
+    disk: the unit record names the catalogue of each year, and
+    `csdv label render` reads the imagery from there.
+    """
+    from csdv_core.grid.local import make_local_unit
+    from csdv_core.grid.units import grid_paths
+
+    _setup_logging()
+    try:
+        made = make_local_unit(
+            grid_paths(),
+            label=label,
+            lon=lonlat[0],
+            lat=lonlat[1],
+            buffer_km=buffer_km,
+            years=_parse_years(years),
+            start_year=start_year,
+            min_coverage=min_coverage,
+            min_years=min_years,
+            run_tag=run_tag,
+            notes=notes,
+            figures=figures,
+        )
+    except (ValueError, FileNotFoundError) as exc:
+        raise click.ClickException(str(exc)) from exc
+    for year, why in sorted(made.skipped.items()):
+        click.echo(f"left out {year}: {why}")
+    click.echo(
+        f"{made.unit.unit_id}: years {made.unit.year_list}, EPSG:{made.epsg}, "
+        f"{made.export_dir}"
+    )
+
+
 @grid.command("sync-unit")
 @click.option("--name", required=True, help="Queue name.")
 @click.option("--unit", "unit_id", required=True, help="Unit ID.")
