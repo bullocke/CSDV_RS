@@ -151,6 +151,20 @@ A model with three dates (section "A third date") also writes `prob_pair_<unit>.
 
 The cells of the map lie on the global 0.6 m lattice of the UTM zone at multiples of the cell size, which is where the label chips pool to cells. The grid of a unit starts anywhere on the 0.6 m lattice, so the map covers the unit's extent snapped outward, and the 19.2 m layers of the disturbance run are sampled at the centre of each map cell.
 
+### A box without mosaics
+
+`csdv pair map-box` maps a small box on one machine with no mosaic on disk. For every block it reads each year from the Planetary Computer, or from the USDA service where the Planetary Computer has no such year, straight onto the 0.6 m lattice, and maps every pair of consecutive dates on CPU. On two blocks of an Indiana quad the map equals the one made from mosaics on CHPC (mean difference 0.01 percentage points, the same cause on every cell both flag).
+
+```bash
+# A unit with a disturbance run on this machine (csdv grid local-unit)
+csdv pair map-box --unit p_wp_de_20230401 --checkpoint best.pt
+# Any box
+csdv pair map-box --name harvest_nc1 --lonlat -83.5 35.2 --buffer-km 1.8 \
+  --years 2020,2022,2025 --out-dir results/maps/harvest_nc1 --checkpoint best.pt
+```
+
+With `--unit` the grid and years are the unit's, the rasters go to the run's `model` folder, and `prob_forest_<unit>.tif` is written as well, so the `model` candidate source of `csdv label` reads the map. A box of 3.6 km with four years takes 10 to 20 minutes on a laptop with 12 cores and stays under 3 GB. The run saves its state after every block and continues from there when started again, because a laptop that sleeps drops its connections. Run one such job at a time on a machine with 8 GB.
+
 ## Mapping several units
 
 `scripts/chpc/submit_pair_sites.sh` submits one job per unit of `config/pair/sites.csv` (the rows with `batch` set to `yes`), and `scripts/chpc/pull_pair_sites.sh` copies every result to the laptop in one connection.

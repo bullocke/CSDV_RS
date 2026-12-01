@@ -127,6 +127,21 @@ Three faults and what to do about them:
 - **A page job that ran out of time.** Give the same `region.sh page` command again. Finished layers are kept, and a layer that was being cut sits in a folder ending in `.part`, which is cut again. The time limit is `CSDV_REGION_PAGE_HOURS` (24). The log gives the seconds of the mosaic and of the tiles for every layer. The first page (80 quads, seven image years) took 4 hours 45 minutes and came to 1.9 GB. A page that was begun before this rule existed (November 2026) has no `.part` folder: delete the newest `t/naip_<year>` folder before giving the command again.
 - **A page above the web folder's space.** The job stops after the first image year when the page is projected above `CSDV_REGION_PAGE_GB`. `--naip-zoom 13` on `csdv grid webmap` gives a quarter of the size.
 
+## A unit made on one machine
+
+The height models of NAIP-CHM v1 (Morford et al. 2026) are public: one 0.6 m raster per NAIP tile and year from 2007 to 2025, stored as uint16 centimetres, which is the format `csdv detect-disturbance` reads. A point unit therefore needs no mosaic, no GPU and no Slurm job.
+
+```bash
+csdv grid local-unit --label wp_de_20230401 --lonlat -75.46701 38.79377 \
+  --buffer-km 1.8 --years 2018,2021,2023
+# The height models alone
+csdv download naip-chm --site p_wp_de_20230401 --bbox -75.488 38.778 -75.446 38.810 --list
+```
+
+`local-unit` asks both NAIP catalogues which years cover the box, reads the height models of those years from the archive as windows (`csdv download naip-chm`, a few seconds a year), runs detection and exports the run to `results/exports`. A year is kept when a catalogue covers the box and the archive has its height model. The unit record names the catalogue of each year (`pc` or `rest`), and no NAIP is written to disk: `csdv label render` and `csdv pair map-box` read the imagery remotely. A step that is done is not repeated.
+
+The archive's tiles keep the grid of their NAIP source, which is not the 0.6 m lattice of the project, so every window is warped (nearest neighbour) onto the grid a mosaic of the same box would have: the box widened by 150 m and snapped to 3 m. The archive's model also ran without the lattice tiling and the masking of NAIP gaps of `csdv chm-inference`. On Indiana quad `q3908662` a unit of 3.6 km made this way agreed with the layers made on CHPC as follows: mean height per cell r 0.98 to 0.995 with a mean absolute difference of 0.6 to 0.9 m, forest mask equal in 98.9 to 99.7% of cells (95% on the flight of 31 August 2025, where the height model fails in both). The DI probability agrees less (r 0.51 to 0.81 per interval for the same box), which is about what a box differs from a whole quad with the same heights (r 0.64 to 0.95), because the DI standardises the change in height against its surroundings. A unit of 2 km was worse, so do not use smaller boxes than about 3.6 km with the DI.
+
 ## Run tags and reruns
 
 Every detection run of a unit has a tag, `default` unless `--run-tag` says otherwise, and lives in `$CSDV_RESULTS_ROOT/disturbance/<unit>/<run_tag>/`. A tag that already exists is refused, as is a tag whose detection job is still queued. To try other parameters, submit again with a new tag and put the `detect-disturbance` options after `--`:
