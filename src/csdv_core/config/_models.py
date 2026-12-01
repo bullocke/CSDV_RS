@@ -545,6 +545,7 @@ class LabelRouting(_Base):
     model_rejected: Literal["ignore", "background", "confident"] = "background"
     fire_perimeters: str | None = None
     fire_perimeter_share: float = Field(default=0.5, gt=0, le=1)
+    cause_overrides: str | None = None
 
 
 class LabelOutlines(_Base):

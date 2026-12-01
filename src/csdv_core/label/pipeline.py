@@ -36,7 +36,7 @@ from csdv_core.label import judge as J
 from csdv_core.label.inputs import UnitInputs, load_unit_inputs
 from csdv_core.label.labels import JudgedCandidate, WindowLabels, window_labels
 from csdv_core.label.lattice import GSD, Window
-from csdv_core.label.requests import Request, load_locations
+from csdv_core.label.requests import Request, context_of, load_locations
 from csdv_core.label.stacks import (
     CELL_NDVI_FILE,
     CellNdvi,
@@ -94,6 +94,7 @@ class LabelRun:
     cfg: LabelConfig = field(default_factory=load_label)
     _units: dict[str, UnitInputs] = field(default_factory=dict, repr=False)
     _fire: Any = field(default=None, repr=False)
+    _causes: Any = field(default=None, repr=False)
     _cands: dict[str, gpd.GeoDataFrame] = field(default_factory=dict, repr=False)
     _judged: Any = field(default=None, repr=False)
 
@@ -157,6 +158,30 @@ class LabelRun:
                 path, self.cfg.routing.fire_perimeter_share
             )
         return self._fire
+
+    def cause_overrides(self) -> dict[str, Any]:
+        """The causes of ``routing.cause_overrides`` by candidate, or none.
+
+        Raises:
+            FileNotFoundError: If the configured file is missing, so that a
+                build never runs without a table it was asked to apply.
+        """
+        name = self.cfg.routing.cause_overrides
+        if not name:
+            return {}
+        if self._causes is None:
+            from csdv_core.label.cause import read_cause_overrides
+
+            path = Path(name)
+            if not path.is_absolute():
+                path = self.root / path
+            if not path.exists():
+                raise FileNotFoundError(
+                    f"routing.cause_overrides names {path}, which does not exist"
+                )
+            self._causes = read_cause_overrides(path)
+            logger.info("%d cause overrides read from %s", len(self._causes), path)
+        return self._causes
 
     def unit(self, unit_id: str) -> UnitInputs:
         if unit_id not in self._units:
@@ -389,7 +414,11 @@ def render_window(
         )
         _save_requests(folder, requests, "requests.jsonl")
     elif kind == "polygon":
-        verdicts = J.verdicts_of(J.read_records(run.answers), window.window_id)
+        verdicts = J.verdicts_of(
+            J.read_records(run.answers),
+            window.window_id,
+            context=context_of(parts.unit.unit),
+        )
         routed = J.route_candidates(
             parts.unit, parts.candidates, verdicts, run.models, run.cfg
         )
@@ -468,7 +497,9 @@ def build_window(
         return None
     wid = parts.window.window_id
     borrow = set(parts.candidates["cand_id"]) & answered if shared else None
-    verdicts = J.verdicts_of(records, wid, borrow=borrow)
+    verdicts = J.verdicts_of(
+        records, wid, borrow=borrow, context=context_of(parts.unit.unit)
+    )
     if shared:
         cands = parts.candidates
         lent = cands["cand_id"].isin(verdicts) & (
@@ -504,6 +535,13 @@ def build_window(
             cand.routed = settle_fire_agent(
                 cand.routed, cand.geometry, parts.unit.epsg, image_dates, perimeters
             )
+    causes = run.cause_overrides()
+    if causes:
+        from csdv_core.label.cause import apply_cause_override
+
+        for cand in judged:
+            if cand.cand_id in causes:
+                cand.routed = apply_cause_override(cand.routed, causes[cand.cand_id])
     cell_ndvi = None
     if run.cfg.rules.never_green_ndvi is not None:
         cell_ndvi = window_cell_ndvi(run, parts)

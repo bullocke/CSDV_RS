@@ -62,16 +62,23 @@ LOCATIONS: dict[str, str] = {
     "q4709438": "northern Minnesota, Laurentian mixed forest",
 }
 
+#: Context sentence per unit, from the ``context`` column of a run's
+#: ``locations.csv`` (:func:`load_locations`). Empty for most units.
+CONTEXTS: dict[str, str] = {}
+
 __all__ = [
+    "CONTEXTS",
     "LOCATIONS",
     "POLYGON_PROMPT",
     "VERDICT_PROMPT",
     "Request",
+    "context_of",
     "load_locations",
     "location_of",
     "polygon_request",
     "polygon_view",
     "prompt_text",
+    "storm_context",
     "verdict_request",
 ]
 
@@ -106,6 +113,10 @@ def load_locations(path: Path) -> int:
     ``locations.csv`` in the run folder, so that new places need no change
     to this module. A unit named in both keeps the text of the file.
 
+    An optional column ``context`` holds one or two sentences about an event
+    an interpreter of the place would know of (a surveyed tornado, a
+    hurricane), see :func:`context_of`. A unit with an empty cell has none.
+
     Returns:
         The number of units read.
 
@@ -120,7 +131,13 @@ def load_locations(path: Path) -> int:
         text = (row.get("location") or "").strip()
         if not text:
             raise ValueError(f"{path}: no location text for {row['unit']}")
-        LOCATIONS[row["unit"].strip()] = text
+        unit = row["unit"].strip()
+        LOCATIONS[unit] = text
+        context = (row.get("context") or "").strip()
+        if context:
+            CONTEXTS[unit] = context
+        else:
+            CONTEXTS.pop(unit, None)
     return len(rows)
 
 
@@ -135,14 +152,88 @@ def location_of(unit: str) -> str:
     return LOCATIONS[unit]
 
 
+def context_of(unit: str) -> str:
+    """Context sentence of a unit, or an empty string.
+
+    The vision models then read it after the location, as an interpreter
+    who knows the place would have it in mind. On six tornado tracks the
+    cause the models gave agreed with a reader for 16 of 20 candidates with
+    the storm stated and for 8 without (2026-12-01).
+    """
+    return CONTEXTS.get(unit, "")
+
+
+def storm_context(kind: str, day: str, *, rating: str = "", name: str = "") -> str:
+    """The context sentence of a storm, in the wording tested on 2026-12-01.
+
+    The second sentence is part of it: without it the models would read
+    every loss near the storm as its damage.
+
+    Args:
+        kind: ``tornado``, ``hurricane`` or ``windstorm`` (a derecho or
+            another thunderstorm wind event).
+        day: Date of the storm, ``YYYY-MM-DD``.
+        rating: Rating of a tornado, for example ``EF3``.
+        name: Name of a hurricane.
+
+    Raises:
+        ValueError: If ``kind`` is not one of the three, or a tornado has no
+            rating or a hurricane no name.
+    """
+    from datetime import date
+
+    when = date.fromisoformat(day)
+    stamp = f"{when.day} {when:%B %Y}"
+    if kind == "tornado":
+        if not rating:
+            raise ValueError("A tornado needs its rating")
+        event = (
+            f"the National Weather Service surveyed a tornado rated {rating} that "
+            f"crossed this area on {stamp}, and its damage path passes through or "
+            "near this view"
+        )
+    elif kind == "hurricane":
+        if not name:
+            raise ValueError("A hurricane needs its name")
+        event = (
+            f"Hurricane {name} crossed this area on {stamp} with damaging winds, "
+            "and wind damage to forest was reported in and around this view"
+        )
+    elif kind == "windstorm":
+        event = (
+            f"a severe windstorm crossed this area on {stamp}, and wind damage "
+            "to forest was reported in and around this view"
+        )
+    else:
+        raise ValueError(f"Not a kind of storm: {kind!r}")
+    return (
+        f"Context: {event}. This does not mean that the outlined area was "
+        "damaged: harvest, salvage of storm-damaged timber and clearing unrelated "
+        "to the storm also occur here."
+    )
+
+
 def verdict_request(
     stack: WindowStack,
     cand_id: str,
     geom: BaseGeometry,
     unit: str,
     cfg: LabelViews,
+    context: str | None = None,
 ) -> Request:
-    """Every date of the stack with the candidate outlined in yellow."""
+    """Every date of the stack with the candidate outlined in yellow.
+
+    Args:
+        context: Sentence shown after the location. Default: the unit's
+            (:func:`context_of`). A request with context carries it in
+            ``extra``, so its answers have their own key and are never
+            taken for answers to the plain prompt.
+    """
+    note = context_of(unit) if context is None else context.strip()
+    layout = "Each image has its letter and acquisition date in its top-left corner."
+    extra = {"prompt": VERDICT_PROMPT}
+    if note:
+        extra["context"] = note
     view = hybrid_view(geom, stack.bounds, cfg, key=cand_id)
     outline = geom.intersection(box(*stack.bounds))
     caps = captions(stack.dates)
@@ -157,9 +248,7 @@ def verdict_request(
         n_images=len(images),
         edge_m=view.edge_m,
         location=location_of(unit),
-        layout_note=(
-            "Each image has its letter and acquisition date in its top-left corner."
-        ),
+        layout_note=f"{note} {layout}" if note else layout,
         date_list="\n".join(f"{LETTERS[i]}: {d}" for i, d in enumerate(stack.dates)),
         band_note="The images are natural colour.",
     )
@@ -170,7 +259,7 @@ def verdict_request(
         images,
         list(stack.dates),
         view,
-        {"prompt": VERDICT_PROMPT},
+        extra,
     )
 
 

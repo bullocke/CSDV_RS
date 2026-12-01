@@ -65,6 +65,15 @@ routing:
   # (csdv_core.label.fire).
   fire_perimeters: null
   fire_perimeter_share: 0.5
+  # A table of causes set after the verdicts (`cand_id`, `agent`,
+  # `agent_source`, and for the record `salvage` and `agent_plain`): a path,
+  # absolute or relative to the label run folder, or null. The cause of a
+  # candidate with an agreed loss is replaced by the table's, also where the
+  # two models agreed on another one. An empty `agent` leaves the loss without
+  # a cause. The loss label is never changed. Adopted 2026-12-01 for causes
+  # asked again with a storm stated and for a reader's answers
+  # (csdv_core.label.cause).
+  cause_overrides: null
   # Stated confidence both models need for a joint "no loss" to count as a
   # confident rejection.
   reject_confidence: 3

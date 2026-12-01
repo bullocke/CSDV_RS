@@ -958,3 +958,123 @@ def test_a_model_object_that_is_not_judged_changes_no_label(run: LabelRun) -> No
     assert (built.labels.reason == plain.labels.reason).all()
     # Nor does it stop a chip from being quiet: the sampler leaves it out.
     assert cand_id in set(listed.candidates(UNIT)["cand_id"])
+
+
+def _with_context(run: LabelRun, context: str) -> LabelRun:
+    """The run again, with ``locations.csv`` giving its unit a context."""
+    (run.root / "locations.csv").write_text(
+        f'unit,location,context\n{UNIT},a synthetic forest,"{context}"\n'
+    )
+    return LabelRun(root=run.root, runs_dir=run.runs_dir)
+
+
+def test_a_context_is_shown_after_the_location_and_keys_its_answers(
+    run: LabelRun, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from csdv_core.label import requests as R
+
+    monkeypatch.setattr(R, "CONTEXTS", {})
+    render_window(run, ROW, source="local", data_root=tmp_path / "data")
+    plain = load_requests(run.root / "requests" / "w1")
+    assert all(q.extra == {"prompt": R.VERDICT_PROMPT} for q in plain)
+    _write_answers(run)
+    plain_records = J.read_records(run.answers)
+
+    note = R.storm_context("tornado", "2016-05-09", rating="EF3")
+    told = _with_context(run, note)
+    assert R.context_of(UNIT) == note
+    render_window(told, ROW, source="local", data_root=tmp_path / "data")
+    requests = load_requests(told.root / "requests" / "w1")
+    for q, p in zip(requests, plain, strict=True):
+        assert q.extra == {"prompt": R.VERDICT_PROMPT, "context": note}
+        assert q.prompt.count(note) == 1
+        assert f"a synthetic forest. North is up. {note} Each image" in q.prompt
+        # Nothing else of the request changes.
+        assert q.prompt.replace(f"{note} ", "") == p.prompt and q.images == p.images
+    # Answers to the plain prompt do not count for a unit with a context.
+    assert J.verdicts_of(plain_records, "w1", context=note) == {}
+    built = build_window(told, ROW, plain_records)
+    assert {c.routed.status for c in built.judged} == {"unjudged"}
+    # Answers to the request with the context do, and only there.
+    _write_answers(told)
+    records = J.read_records(told.answers)
+    key = {J.record_key(r) for r in records}
+    assert key.isdisjoint({J.record_key(r) for r in plain_records})
+    built = build_window(told, ROW, records)
+    assert "accepted" in {c.routed.status for c in built.judged}
+    assert J.verdicts_of(records, "w1") == {}
+
+    # A unit whose row has no context goes back to the plain prompt.
+    (run.root / "locations.csv").write_text(
+        f"unit,location,context\n{UNIT},a synthetic forest,\n"
+    )
+    LabelRun(root=run.root, runs_dir=run.runs_dir)
+    assert R.context_of(UNIT) == ""
+
+
+def test_the_storm_sentence_is_the_one_that_was_tested() -> None:
+    from csdv_core.label.requests import storm_context
+
+    assert storm_context("tornado", "2016-05-09", rating="EF3") == (
+        "Context: the National Weather Service surveyed a tornado rated EF3 that "
+        "crossed this area on 9 May 2016, and its damage path passes through or "
+        "near this view. This does not mean that the outlined area was damaged: "
+        "harvest, salvage of storm-damaged timber and clearing unrelated to the "
+        "storm also occur here."
+    )
+    assert "Hurricane Michael crossed this area on 10 October 2018" in storm_context(
+        "hurricane", "2018-10-10", name="Michael"
+    )
+    assert "a severe windstorm crossed this area on 19 July 2019" in storm_context(
+        "windstorm", "2019-07-19"
+    )
+    for bad in (("tornado", {}), ("hurricane", {}), ("flood", {})):
+        with pytest.raises(ValueError):
+            storm_context(bad[0], "2019-07-19", **bad[1])
+
+
+def test_a_cause_override_changes_the_cause_and_no_loss_label(
+    run: LabelRun, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from csdv_core.label.verdicts import AGENT_CODES
+
+    render_window(run, ROW, source="local", data_root=tmp_path / "data")
+    _write_answers(run)
+    records = J.read_records(run.answers)
+    before = build_window(run, ROW, records)
+    by_source = {c.source: c for c in before.judged if c.routed.status != "unjudged"}
+    assert by_source["di"].routed.agent == "harvest"
+    assert by_source["di"].routed.agent_source is None
+
+    (run.root / "cause_overrides.csv").write_text(
+        "cand_id,agent,agent_source,salvage,agent_plain\n"
+        f"{by_source['di'].cand_id},wind,storm_context,1,harvest\n"
+        f"{by_source['chm'].cand_id},wind,reader,,\n"
+    )
+    # The packaged configuration is shared between runs, so it is put back.
+    monkeypatch.setattr(run.cfg.routing, "cause_overrides", "cause_overrides.csv")
+    after = build_window(run, ROW, records)
+    routed = {c.source: c.routed for c in after.judged if c.routed.status != "unjudged"}
+    assert routed["di"].agent == "wind" and routed["di"].agent_source == "storm_context"
+    # A candidate without an agreed loss keeps its outcome.
+    assert routed["chm"].status == "rejected" and routed["chm"].agent is None
+    assert (after.labels.change == before.labels.change).all()
+    assert (after.labels.reason == before.labels.reason).all()
+    loss = after.labels.change == 1
+    assert loss.any()
+    assert set(np.unique(before.labels.agent[loss])) == {AGENT_CODES["harvest"]}
+    assert set(np.unique(after.labels.agent[loss])) == {AGENT_CODES["wind"]}
+
+    # An empty agent leaves the loss without a cause.
+    (run.root / "cause_overrides.csv").write_text(
+        f"cand_id,agent,agent_source\n{by_source['di'].cand_id},,reader\n"
+    )
+    run._causes = None
+    blank = build_window(run, ROW, records)
+    assert (blank.labels.change == before.labels.change).all()
+    assert set(np.unique(blank.labels.agent[loss])) == {255}
+
+    monkeypatch.setattr(run.cfg.routing, "cause_overrides", "missing.csv")
+    run._causes = None
+    with pytest.raises(FileNotFoundError):
+        build_window(run, ROW, records)

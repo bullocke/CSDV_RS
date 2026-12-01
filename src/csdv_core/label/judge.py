@@ -182,6 +182,7 @@ def verdicts_of(
     window_id: str,
     prompt: str = VERDICT_PROMPT,
     borrow: set[str] | None = None,
+    context: str = "",
 ) -> dict[str, dict[str, Verdict]]:
     """Verdicts of a window under one prompt version: candidate ID, then model.
 
@@ -189,6 +190,10 @@ def verdicts_of(
         records: Answer records.
         window_id: The window.
         prompt: Prompt version whose answers count.
+        context: Context sentence of the unit
+            (:func:`csdv_core.label.requests.context_of`). Only answers to
+            requests with exactly this sentence count, and with an empty
+            string only answers to the plain prompt.
         borrow: Candidate IDs whose verdicts may come from another window.
             A run that judges each candidate in one window only
             (``judged.csv``) passes the candidates of this window, so that
@@ -204,7 +209,10 @@ def verdicts_of(
         own = rec["window_id"] == window_id
         if not own and (borrow is None or rec["cand_id"] not in borrow):
             continue
-        if (rec.get("extra") or {}).get("prompt") != prompt or rec.get("error"):
+        extra = rec.get("extra") or {}
+        if extra.get("prompt") != prompt or rec.get("error"):
+            continue
+        if (extra.get("context") or "") != context:
             continue
         verdict = parse_verdict(
             rec["model"], rec["answer"], len(rec["dates"]), rec.get("cost", 0.0)
