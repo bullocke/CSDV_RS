@@ -46,6 +46,7 @@ def _attach_download_subcommands() -> None:
     from csdv_core.download.chm_model import cli as _chm_cli
     from csdv_core.download.chm_model import conditioning_cli as _cond_cli
     from csdv_core.download.naip_auto import cli as _naip_auto_cli
+    from csdv_core.download.naip_chm import cli as _naip_chm_cli
     from csdv_core.download.naip_gee import cli as _naip_cli
     from csdv_core.download.naip_pc import cli as _naip_pc_cli
     from csdv_core.download.naip_rest import cli as _naip_rest_cli
@@ -55,6 +56,7 @@ def _attach_download_subcommands() -> None:
     download.add_command(_naip_rest_cli, name="naip-rest")
     download.add_command(_naip_auto_cli, name="naip-auto")
     download.add_command(_chm_cli, name="chm")
+    download.add_command(_naip_chm_cli, name="naip-chm")
     download.add_command(_cond_cli, name="conditioning")
 
 
