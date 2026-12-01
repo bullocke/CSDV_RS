@@ -419,6 +419,98 @@ def predict_cmd(
         click.echo(note)
 
 
+@pair.command("map-box", context_settings={"max_content_width": 100})
+@click.option(
+    "--checkpoint",
+    required=True,
+    type=click.Path(exists=True, dir_okay=False, path_type=Path),
+)
+@click.option(
+    "--unit",
+    default=None,
+    help="A unit with a disturbance run on this machine (csdv grid local-unit). "
+    "The map goes to the run's model folder and is exported with the layers.",
+)
+@click.option("--run-tag", default="default", show_default=True)
+@click.option("--name", default=None, help="Without --unit: name of the box.")
+@click.option("--lonlat", nargs=2, type=float, default=None, help="LON LAT.")
+@click.option("--buffer-km", type=float, default=None, help="Half-width, km.")
+@click.option("--years", default=None, help="Comma-separated NAIP years.")
+@click.option(
+    "--out-dir",
+    default=None,
+    type=click.Path(file_okay=False, path_type=Path),
+    help="Without --unit: folder for the rasters.",
+)
+@click.option("--block-cells", type=int, default=64, show_default=True)
+@click.option("--halo-cells", type=int, default=16, show_default=True)
+@click.option("--limit-blocks", type=int, default=None, help="Quick run on N blocks.")
+@click.option("--threads", type=int, default=8, show_default=True)
+@click.option("--readers", type=int, default=4, show_default=True)
+def map_box_cmd(
+    checkpoint,
+    unit,
+    run_tag,
+    name,
+    lonlat,
+    buffer_km,
+    years,
+    out_dir,
+    block_cells,
+    halo_cells,
+    limit_blocks,
+    threads,
+    readers,
+) -> None:
+    """Map a small box on this machine, with NAIP read as windows (no mosaic).
+
+    With --unit the box, years and forest mask are those of the unit's run,
+    and the label steps find the map (`model/prob_forest_<unit>.tif`).
+    Without it, give --name, --lonlat, --buffer-km, --years and --out-dir.
+    A run that stops continues from its last block when started again.
+    """
+    from csdv_core.pairmodel import local
+
+    _setup_logging()
+    options = {
+        "block_cells": block_cells,
+        "halo_cells": halo_cells,
+        "limit_blocks": limit_blocks,
+        "threads": threads,
+        "readers": readers,
+    }
+    if unit:
+        from csdv_core.grid.export import export_layers
+        from csdv_core.grid.units import grid_paths
+
+        paths = grid_paths()
+        run_dir = paths.run_dir(unit, run_tag)
+        if not (run_dir / "run_params.json").is_file():
+            raise click.ClickException(f"No disturbance run at {run_dir}")
+        summary = local.map_unit(checkpoint, run_dir, run_dir / "model", **options)
+        export_layers(paths, unit, run_tag)
+        where = paths.export_dir / "run_layers" / unit / run_tag / "model"
+    else:
+        if not (name and lonlat and buffer_km and years and out_dir):
+            raise click.UsageError(
+                "Without --unit, give --name, --lonlat, --buffer-km, --years "
+                "and --out-dir."
+            )
+        try:
+            wanted = [int(t) for t in years.split(",") if t.strip()]
+        except ValueError as exc:
+            raise click.BadParameter(f"not a list of years: {years!r}") from exc
+        grid = local.point_grid(lonlat[0], lonlat[1], buffer_km)
+        summary = local.map_box(
+            name, grid, wanted, out_dir, checkpoint=checkpoint, **options
+        )
+        where = out_dir
+    click.echo(
+        f"{summary['unit']}: {len(summary['years']) - 1} intervals, "
+        f"{summary['blocks']} blocks, {summary['total_s']:.0f} s. {where}"
+    )
+
+
 @pair.command("compare")
 @click.option(
     "--prob",
