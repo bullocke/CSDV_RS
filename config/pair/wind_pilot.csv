@@ -1,0 +1,36 @@
+# The two training jobs of the wind pilot (results/vlm_labeling/5_wind_pilot/
+# README.md on the laptop, ROADMAP.md). Both train as working model 1 was
+# trained (reserved_norejsf_s0 of config/pair/round2.csv) on one merged chip
+# folder, so that they share the chips, the split, the validation samples and
+# the band statistics, and differ only in the tornado boxes:
+#
+#   merged_wind  scale_test + round2_wind + stable_forest + wind_pilot
+#                (csdv pair merge-chips, run names scale_test, round2,
+#                stable_forest, wind_pilot). round2_wind is round2_norej with
+#                the causes of the old wind places corrected
+#                (config/label/round2_wind). wind_pilot is the label run of
+#                the tornado boxes, built on the laptop.
+#
+# wind_b_s0  the corrected causes alone: the tornado boxes are not drawn.
+# wind_c_s0  the corrected causes and the tornado boxes.
+# working_on_wind  working model 1 scored on the same test chips, which are
+#            the 20 reserved places of round 2 with corrected causes and the
+#            six reserved tornado boxes.
+#
+# Every row is scored on the units with the role test of the merged folder
+# (csdv pair score). The wind recall per unit is in
+# score/agent_confusion_units.csv. The rule fixed on 2026-12-01: wind recall
+# of wind_c_s0 on the reserved tornado boxes and the reserved wind places of
+# 0.5 or more, with harvest named wind no more often than by working model 1,
+# means labels fix the cause. Under 0.3 means they do not. Between, a second
+# seed. wind_b_s0 against wind_c_s0 says how much comes from the new places.
+#
+# Submit with scripts/chpc/wind_pilot.sh evaluate, pull with
+# scripts/chpc/pull_pair_defoliation.sh --table config/pair/wind_pilot.csv.
+# About five hours of GPU for a score row, minutes for the rescore row.
+run,kind,labels,dates,unit,seed,model,batch,notes,train_args
+wind_b_s0,score,merged_wind,2,q4412328,0,,yes,Corrected causes of the old wind places and no tornado box,--hold-role test --run-draws stable_forest=0.15 --exclude-runs wind_pilot
+wind_c_s0,score,merged_wind,2,q4412328,0,,yes,Corrected causes and the tornado boxes,--hold-role test --run-draws stable_forest=0.15
+working_on_wind,rescore,merged_wind,2,q4412328,0,reserved_norejsf_s0,yes,Working model 1 on the corrected test labels and the reserved tornado boxes,
+wind_b_s1,score,merged_wind,2,q4412328,1,,optional,Second seed of the corrected causes alone,--hold-role test --run-draws stable_forest=0.15 --exclude-runs wind_pilot
+wind_c_s1,score,merged_wind,2,q4412328,1,,optional,Second seed with the tornado boxes,--hold-role test --run-draws stable_forest=0.15

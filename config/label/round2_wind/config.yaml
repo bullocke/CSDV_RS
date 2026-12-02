@@ -1,0 +1,18 @@
+# The labels of round 2 without decision 10 (config/label/round2_norej, which
+# the working model was trained on) with the causes of the 14 places sited on
+# wind events corrected. Same sample and same answers. Nothing is drawn or
+# asked again: scripts/chpc/wind_pilot.sh evaluate copies the small files of
+# round2_norej, links the stacks of round2 and builds.
+#
+# cause_overrides.csv (beside this file) comes from the wind pilot of
+# 2026-12-01: the events of the storm's interval were asked again with the
+# storm stated, and Eric read 18 of them. A cause changes to wind where both
+# models name wind with the storm stated, a harvest cause that the models
+# then split on is removed, a wind cause of round 2 stays, and Eric's answer
+# on an event goes before all three. Loss labels do not change.
+chips:
+  max_window_chips: 2
+rules:
+  never_green_ndvi: 0.05
+routing:
+  cause_overrides: cause_overrides.csv
