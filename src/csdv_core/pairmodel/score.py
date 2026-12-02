@@ -15,6 +15,9 @@ folder:
 - ``agent_confusion.csv``: for a model with an agent head, the agent the
   model names on the loss cells whose label has one (rows the label, columns
   the model), as ``agent_confusion_val.csv`` of a training run.
+- ``agent_confusion_units.csv``: the same per unit, for the agents the
+  unit's labels hold. A test on places of several kinds (old wind places,
+  tornado boxes, harvest places) reads the recall of each kind from it.
 
 ``csdv pair predict`` and ``compare`` map and score one whole unit. This
 module scores label chips only, which is what a test on many small places
@@ -200,6 +203,9 @@ def score(
     pos: list[np.ndarray] = []
     neg: list[np.ndarray] = []
     agents = AgentCounts(D.AGENT_NAMES)
+    agents_of: dict[str, AgentCounts] = {}
+    # The loader keeps the order of ``part``, so a sample's unit is its row's.
+    unit_of = part["unit"].to_numpy()
     amp = dev.type == "cuda"
     with torch.no_grad():
         for a, b, target, agent, _unit, *third in loader:
@@ -208,7 +214,13 @@ def score(
             with torch.autocast(dev.type, enabled=amp):
                 logits, agent_logits = model.forward_agents(a, b, c, has_c)
             if agent_logits is not None:
-                agents.update(agent_logits.argmax(dim=1).cpu().numpy(), agent.numpy())
+                named = agent_logits.argmax(dim=1).cpu().numpy()
+                truth = agent.numpy()
+                agents.update(named, truth)
+                for i in range(len(named)):
+                    name = str(unit_of[len(pos) + i])
+                    counts_i = agents_of.setdefault(name, AgentCounts(D.AGENT_NAMES))
+                    counts_i.update(named[i], truth[i])
             percent = to_percent(torch.sigmoid(logits.float()).squeeze(1).cpu().numpy())
             labels = target.numpy()
             for i in range(len(percent)):
@@ -228,6 +240,15 @@ def score(
     if agents.n:
         pd.DataFrame(agents.rows()).to_csv(
             Path(out_dir) / "agent_confusion.csv", index=False
+        )
+        per_unit = [
+            {"unit": name, **row}
+            for name in sorted(agents_of)
+            for row in agents_of[name].rows()
+            if row["cells"] > 0
+        ]
+        pd.DataFrame(per_unit).to_csv(
+            Path(out_dir) / "agent_confusion_units.csv", index=False
         )
         logger.info(
             "Agent head: %d cells with an agent, accuracy %.3f, balanced %.3f",

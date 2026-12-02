@@ -267,3 +267,43 @@ def test_score_writes_samples_units_and_pooled_scores(tmp_path: Path) -> None:
     assert "4 samples of 2 units" in done.output
     none = cli.invoke(pair, args)
     assert none.exit_code != 0 and "--units or --role" in none.output
+
+
+def test_score_writes_the_agent_confusion_of_each_unit(tmp_path: Path) -> None:
+    import torch
+
+    from csdv_core.pairmodel.model import SiamesePairNet
+    from csdv_core.pairmodel.score import score
+
+    run = _run(tmp_path, "places", [("pa_c0", 1), ("pb_c0", 0), ("pc_c0", None)])
+    chips = merge_chips(tmp_path / "merged", {"places": run})
+    torch.manual_seed(0)
+    n_agents = len(D.AGENT_NAMES)
+    model = SiamesePairNet(encoder="resnet18", cell_px=16, n_agents=n_agents)
+    checkpoint = tmp_path / "best.pt"
+    torch.save(
+        {
+            "model": model.state_dict(),
+            "encoder": "resnet18",
+            "cell_px": 16,
+            "n_agents": n_agents,
+            "n_dates": 2,
+            "mean": [60.0] * 4,
+            "std": [30.0] * 4,
+            "best_threshold": 0.4,
+        },
+        checkpoint,
+    )
+    out = tmp_path / "score"
+    score(checkpoint, chips.chips_dir, out, ["pa", "pb", "pc"], workers=0, device="cpu")
+    pooled = pd.read_csv(out / "agent_confusion.csv").set_index("label")
+    units = pd.read_csv(out / "agent_confusion_units.csv")
+    # The units with a loss have rows, the quiet unit has none, and the rows
+    # of the units add up to the pooled table.
+    assert set(units["unit"]) == {"pa", "pb"}
+    assert (units["cells"] > 0).all()
+    columns = ["cells", *[f"as_{name}" for name in D.AGENT_NAMES]]
+    summed = units.groupby("label")[columns].sum()
+    for label, row in summed.iterrows():
+        assert (row == pooled.loc[label, columns]).all(), label
+    assert summed["cells"].sum() == pooled["cells"].sum() > 0

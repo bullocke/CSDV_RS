@@ -84,6 +84,8 @@ done
 [[ -d "$LABEL_DIR/candidates" ]] && rsync -a "$LABEL_DIR/candidates/" "$WORK/candidates/"
 # Fire perimeters named by routing.fire_perimeters in config.yaml, if any.
 [[ -f "$LABEL_DIR/fire_perimeters.gpkg" ]] && cp "$LABEL_DIR/fire_perimeters.gpkg" "$WORK/"
+# Causes set after the verdicts, named by routing.cause_overrides, if any.
+[[ -f "$LABEL_DIR/cause_overrides.csv" ]] && cp "$LABEL_DIR/cause_overrides.csv" "$WORK/"
 # The stacks are read where they are. Only chips/ and labels/ are copied
 # back, so the link itself never reaches the label run folder.
 ln -s "$LABEL_DIR/stacks" "$WORK/stacks"
