@@ -780,6 +780,18 @@ def seam_table(maps: Sequence[UnitMap], settings: PatchSettings) -> list[dict]:
     return rows
 
 
+def _map_dir(base: Path, variant: str | None) -> Path:
+    """Folder of a unit's map: the default, or that of another checkpoint."""
+    if not variant:
+        return base / "model"
+    folder = base / "models" / variant
+    note = base / "model" / "checkpoint.txt"
+    if not folder.is_dir() and note.is_file():
+        if note.read_text(encoding="utf-8").strip() == variant:
+            return base / "model"
+    return folder
+
+
 def write_block(
     units: Sequence[tuple[str, tuple[float, float, float, float] | None]],
     export_dir: Path,
@@ -789,6 +801,7 @@ def write_block(
     run_tag: str = "default",
     model_dir: Path | None = None,
     layers_dir: Path | None = None,
+    variant: str | None = None,
 ) -> PatchesResult:
     """Write the patch layer of a set of units.
 
@@ -801,22 +814,29 @@ def write_block(
         run_tag: Tag of the disturbance run.
         model_dir: Folder of the map, in place of the export's. For one unit.
         layers_dir: Folder of the cell layers, in place of the export's.
+        variant: Training run of another checkpoint. Its map of every unit
+            is read from ``models/<variant>/`` in place of the default map
+            in ``model/``. A unit whose default map is of that run gives
+            its default map, so the name of any model that mapped a block
+            reads the block.
 
     Raises:
         ValueError: If no unit has a map, or ``model_dir`` is given with
-            more than one unit.
+            more than one unit or with ``variant``.
     """
     import pandas as pd
 
     settings = settings or PatchSettings()
     if (model_dir or layers_dir) and len(units) != 1:
         raise ValueError("A folder of the map or the layers is for one unit")
+    if model_dir and variant:
+        raise ValueError("Give a folder of the map or a variant, not both")
     maps: list[UnitMap] = []
     frames = []
     without: list[str] = []
     for unit, bbox in units:
         base = Path(export_dir) / "run_layers" / unit / run_tag
-        unit_map = read_unit_map(model_dir or base / "model", unit, bbox)
+        unit_map = read_unit_map(model_dir or _map_dir(base, variant), unit, bbox)
         if unit_map is None:
             without.append(unit)
             continue
@@ -826,7 +846,11 @@ def write_block(
         maps.append(unit_map)
         frames.append(frame)
     if not maps:
-        raise ValueError("None of the units has a model map in the exports")
+        raise ValueError(
+            f"None of the units has a map of {variant} in the exports"
+            if variant
+            else "None of the units has a model map in the exports"
+        )
     layer = block_patches(frames, settings)
     seams = seam_table(maps, settings)
     out_dir = Path(out_dir)

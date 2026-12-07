@@ -105,14 +105,15 @@ A block is a set of adjoining quads mapped wall to wall, the unit of a regional 
 python scripts/grid/block_csv.py blue_ridge --state NC --bbox -84.375 35.0 -81.25 36.625   # laptop: writes the batch files
 scripts/chpc/region.sh block blue_ridge --dry-run     # CHPC: free space, links, the jobs
 scripts/chpc/region.sh block blue_ridge               # submit, and again the next evening for what is left
-scripts/chpc/region.sh status blue_ridge              # quads not exported, disk use, years and model per quad
+scripts/chpc/region.sh status blue_ridge              # quads not exported, disk use, years and models per quad
 scripts/chpc/region.sh remap blue_ridge --checkpoint RUN   # map the finished quads again with another model
+scripts/chpc/region.sh variant blue_ridge --checkpoint RUN # map them with another model beside the default map
 ```
 
 - **One state per block.** `scripts/grid/block_csv.py` keeps the quads of a bounding box that lie wholly inside one state. A quad on a state line loses the years of the neighbouring state (see "NAIP years and sources") and is left for later.
 - **Parts.** A block is written as parts of at most 40 quads (`blue_ridge_1.csv`, `blue_ridge_2.csv`, ...), and `region.sh` takes the block's name for all of them. Each part is a queue of its own, because the finish tasks of a queue wait for every height model of that queue.
 - **Storage.** With `CSDV_REGION_STORE` set in `scripts/chpc/env.sh`, the mosaics and height models of new quads are kept in that folder, and `$CSDV_DATA_ROOT/naip/<unit>` and `naip_chm/<unit>` are links to them. Nothing else moves. The mosaics stay on disk, because a remap reads them.
-- **Another model.** `region.sh remap` runs the finish task with `--remap`: detection is kept, the map is made again and the quad is exported again. The run folder keeps the old map as `model.prev.<job>`. A quad that the named model has mapped already is skipped, so the command also serves for the quads of a block that had a finished run before the block existed: the queue takes them for done and gives them no map. The map's folder names the training run of its model in `checkpoint.txt`, and `export.json` repeats it as `model`.
+- **Another model.** `region.sh remap` runs the finish task with `--remap`: detection is kept, the map is made again and the quad is exported again. The run folder keeps the old map as `model.prev.<job>`. A quad that the named model has mapped already is skipped, so the command also serves for the quads of a block that had a finished run before the block existed: the queue takes them for done and gives them no map. The map's folder names the training run of its model in `checkpoint.txt`, and `export.json` repeats it as `model`. A remap changes the default map of the block, which the patch step, the page, the pulls and the label steps read. To try a model, use `region.sh variant` (see "Maps of other checkpoints" below).
 - **Workers.** The block step gives the workers 48 GB and 8 hours (`CSDV_REGION_QUEUE_ARGS` replaces these options): the height model of a whole quad needs 21 to 34 GB, more than the 24 GB the queue gives a small box.
 
 - **A page of the block.** `scripts/chpc/region.sh page NAME... --page FOLDER` runs `csdv grid webmap` in one CPU job and writes a static page to `$CSDV_PUBLIC_HTML/csdv_blocks/FOLDER` (or under `CSDV_REGION_PAGE_DIR`). The page shows the block as one map: NAIP of every year, and per interval the model's probability of loss and the cause it names from 90% on, with the outlines and image dates of the quads. When the block has a patch layer (`region.sh patches ... --page FOLDER` writes `blocks/FOLDER/patches.gpkg`), the page has a third layer, the cause of the patch: every patch in the colour of its one cause, so that an event is not a mix of the causes of its cells. Give `page ... --model-only` after a new patch layer. Each layer is one Web Mercator mosaic (`gdalwarp`, so quads of two UTM zones join) cut into tiles of 512 pixels (`gdal2tiles.py`). The image tiles end at zoom 14, about 3.7 m at 39 degrees north, and sharper online imagery shows when the reader zooms further. Notes placed on the map stay in the browser and download as GeoJSON. A box of 4.8 km with eight image years came to 9 MB, which projects to about 6 MB per quad and image year. The job stops when the page is projected above `CSDV_REGION_PAGE_GB` (default 6): `--naip-zoom 13` is a quarter of the size. The maps of adjoining quads overlap by a few hundred metres, and the page draws each cell from the quad whose box holds its centre, as the patch layer does. In the outer 50 m of a mosaic the model flags about twice as much as the neighbour's map does on the same ground, and the two maps agree on a third of the flagged cells there, against nine tenths from 100 m inwards (24 quads of Southern Indiana). After a remap, `region.sh page ... --model-only` cuts the model's layers again and keeps the images.
@@ -126,6 +127,39 @@ Three faults and what to do about them:
 - **A quad that was processed before its queue existed.** The finish task stops within seconds at "the download has not finished", because the queue has no marker for the quad. `region.sh remap` now writes the marker for every quad with a finished detection. By hand: `touch $CSDV_GRID_DIR/queues/<name>/downloaded/<unit>`.
 - **A page job that ran out of time.** Give the same `region.sh page` command again. Finished layers are kept, and a layer that was being cut sits in a folder ending in `.part`, which is cut again. The time limit is `CSDV_REGION_PAGE_HOURS` (24). The log gives the seconds of the mosaic and of the tiles for every layer. The first page (80 quads, seven image years) took 4 hours 45 minutes and came to 1.9 GB. A page that was begun before this rule existed (November 2026) has no `.part` folder: delete the newest `t/naip_<year>` folder before giving the command again.
 - **A page above the web folder's space.** The job stops after the first image year when the page is projected above `CSDV_REGION_PAGE_GB`. `--naip-zoom 13` on `csdv grid webmap` gives a quarter of the size.
+
+#### Maps of other checkpoints
+
+`region.sh variant` maps the finished quads of a block with one or more other pair models and keeps each map in a folder of its own, beside the default map. The default map, the page and the patch layer of the block stay as they are, so several models can be compared on the same ground and none replaces another.
+
+```bash
+W="--checkpoint wind_b_s0 --checkpoint wind_c_s0"
+scripts/chpc/region.sh variant blue_ridge $W --dry-run    # CHPC: how many quads lack a map, nothing submitted
+scripts/chpc/region.sh variant blue_ridge $W              # one array, and a patch job per model after it
+scripts/chpc/region.sh status blue_ridge                  # the column "variants" names the models per quad
+scripts/chpc/region.sh patches blue_ridge --variant wind_b_s0     # the patch layer of one model again, by hand
+
+scripts/chpc/region_pull.sh --blocks blue_ridge --blocks blue_ridge__wind_b_s0   # laptop: patch layers
+scripts/chpc/region_pull.sh blue_ridge_1 --variant wind_b_s0 --variant wind_c_s0 # laptop: the maps too
+```
+
+The folders are the same on CHPC and on the laptop:
+
+```
+exports/run_layers/<unit>/default/model/          the default map (checkpoint.txt names its model)
+exports/run_layers/<unit>/default/models/<run>/   the map of another checkpoint: prob_, prob_forest_, agent_, checkpoint.txt
+exports/run_layers/<unit>/default/layers/         the cell layers, shared by every model
+exports/blocks/<folder>/                          the patch layer of the default map
+exports/blocks/<folder>__<run>/                   the patch layer of another checkpoint
+```
+
+`<run>` is the training run of the checkpoint, the folder above `best.pt`. On CHPC the full output of the map step, with the type rasters, lies in `$CSDV_RESULTS_ROOT/disturbance/<unit>/default/models/<run>/`.
+
+- **One task per quad.** The array has a task per quad (`scripts/slurm/run_grid_variant.sbatch`), and the task takes the checkpoints one after the other, because a user may have at most 1,000 jobs submitted. It runs `csdv pair predict` on CPU and then `csdv grid export --variant RUN`, which copies that one map. It does not touch the detection, the default map or the rest of the export. `CSDV_REGION_VARIANT_TASKS` (default 20) is the number of tasks that run at once.
+- **What is skipped.** A quad is left out when every named model has mapped it, as a variant or as its default map, and a task skips a checkpoint whose map exists. Give the command again for what is left: quads that `block` finished since, or tasks that failed. A quad without a default map is left to `block`.
+- **Patch layers.** When the array has ended, one job per model writes `blocks/FOLDER__RUN` (`csdv pair patches --variant RUN`). `FOLDER` is the first name, or `--page FOLDER`: give `--page indiana` for the four Indiana batch files. A quad without the model's map is named in the job's log. `--no-patches` leaves the layers out.
+- **Time.** The map step alone took 335 s for a box of 5.1 km with seven dates on 8 threads. A quad has about five times as many blocks, so a quad and a checkpoint should take 25 to 30 minutes. This is an estimate until the first block has run, and each task's log gives the seconds per checkpoint.
+- **The pull.** Without `--variant`, `region_pull.sh` leaves the maps of other models on CHPC. A map is about 5 MB per quad and model.
 
 ## A unit made on one machine
 

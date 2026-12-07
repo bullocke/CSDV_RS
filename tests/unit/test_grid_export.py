@@ -20,6 +20,7 @@ from csdv_core.grid.export import (
     encode_max_probability,
     encode_onset,
     export_run,
+    export_variant,
     onset_colormap,
     write_cog,
 )
@@ -192,3 +193,33 @@ def test_export_run_writes_cogs_copies_and_quicklooks(store):
 def test_export_needs_a_finished_run(store):
     with pytest.raises(FileNotFoundError):
         export_run(store, "q4407159", "missing")
+
+
+def test_variant_export_copies_its_map_and_leaves_the_default(store):
+    unit = "q4407159"
+    run = store.run_dir(unit, "default")
+    band = np.zeros((1, 4, 4), dtype=np.uint8)
+    for folder, model in (("model", "run_a"), ("models/run_b", "run_b")):
+        for name in (f"prob_{unit}.tif", f"agent_{unit}.tif", f"type_{unit}_x.tif"):
+            _write(run / folder / name, band)
+        (run / folder / "checkpoint.txt").write_text(f"{model}\n", encoding="utf-8")
+    export_run(store, unit, "default", quicklooks=False)
+    base = store.export_dir / "run_layers" / unit / "default"
+    assert not (base / "models").exists()
+
+    files = export_variant(store, unit, "default", "run_b")
+
+    out = base / "models" / "run_b"
+    assert sorted(f.name for f in files) == sorted(p.name for p in out.iterdir())
+    assert sorted(p.name for p in out.iterdir()) == [
+        f"agent_{unit}.tif",
+        "checkpoint.txt",
+        f"prob_{unit}.tif",
+    ]
+    assert (out / "checkpoint.txt").read_text().strip() == "run_b"
+    assert (base / "model" / "checkpoint.txt").read_text().strip() == "run_a"
+    # A full export of the unit keeps the copied map of the other checkpoint.
+    export_run(store, unit, "default", quicklooks=False)
+    assert (out / f"prob_{unit}.tif").is_file()
+    with pytest.raises(FileNotFoundError):
+        export_variant(store, unit, "default", "run_c")

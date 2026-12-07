@@ -224,6 +224,59 @@ def test_command_writes_the_block(block: Path, tmp_path: Path) -> None:
     assert summary["cover_shifts"] == 0
 
 
+def test_command_reads_the_map_of_another_checkpoint(
+    block: Path, tmp_path: Path
+) -> None:
+    from csdv_core.pairmodel.cli import pair
+
+    # The other checkpoint flags nothing in the north quad and names wind.
+    quiet = np.full((1, ROWS, COLS), 5, dtype=np.uint8)
+    for unit in (NORTH, SOUTH):
+        base = block / "run_layers" / unit / "default"
+        with rasterio.open(base / "model" / f"prob_forest_{unit}.tif") as src:
+            prob, transform = src.read(), src.transform
+        folder = base / "models" / "run_y"
+        _write(
+            folder / f"prob_forest_{unit}.tif",
+            quiet if unit == NORTH else prob,
+            transform,
+            NAMES,
+            nodata=255,
+        )
+        _write(
+            folder / f"agent_{unit}.tif",
+            np.full((1, ROWS, COLS), 2, dtype=np.uint8),
+            transform,
+            NAMES,
+            nodata=255,
+        )
+        (folder / "checkpoint.txt").write_text("run_y\n")
+    args = ["patches", "--export-dir", str(block), "--unit", NORTH, "--unit", SOUTH]
+
+    out = tmp_path / "other"
+    result = CliRunner().invoke(pair, [*args, "--out", str(out), "--variant", "run_y"])
+    assert result.exit_code == 0, result.output
+    table = pd.read_csv(out / "patches.csv")
+    assert table["model"].tolist() == ["run_y"]
+    assert table["cause"].tolist() == ["wind"]
+    assert table["units"].tolist() == [SOUTH]
+    assert json.loads((out / "summary.json").read_text())["models"] == ["run_y"]
+
+    # Without the option the default map is read, as before.
+    out = tmp_path / "default"
+    result = CliRunner().invoke(pair, [*args, "--out", str(out)])
+    assert result.exit_code == 0, result.output
+    assert pd.read_csv(out / "patches.csv")["model"].tolist() == ["run_x"]
+
+    # The name of the default map's model reads the default map.
+    result = CliRunner().invoke(pair, [*args, "--out", str(out), "--variant", "run_x"])
+    assert result.exit_code == 0, result.output
+    assert pd.read_csv(out / "patches.csv")["cause"].tolist() == ["fire"]
+
+    result = CliRunner().invoke(pair, [*args, "--out", str(out), "--variant", "none"])
+    assert result.exit_code != 0 and "map of none" in result.output
+
+
 def test_change_class_from_the_loss_of_cover_beyond_the_background() -> None:
     import pandas as pd
 

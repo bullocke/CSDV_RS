@@ -3,7 +3,7 @@
 # locally, after scripts/chpc/region.sh status NAME on CHPC shows every quad
 # exported.
 #
-#   scripts/chpc/region_pull.sh [NAME ...] [--blocks FOLDER] [--dry-run]
+#   scripts/chpc/region_pull.sh [NAME ...] [--variant RUN] [--blocks FOLDER] [--dry-run]
 #
 # NAME is a batch file of config/grid (default: indiana_block indiana_ring).
 # Per quad it copies the cell layers at 19.2 m (probability of the
@@ -12,21 +12,29 @@
 # About 25 MB per quad. No vector file, figure or quicklook is copied: with
 # those a quad comes to about 300 MB.
 #
+# --variant RUN also copies the maps that another pair model made of the
+# quads (scripts/chpc/region.sh variant ... --checkpoint RUN), about 5 MB
+# per quad. They land beside the default map, in
+# run_layers/<unit>/default/models/RUN. Give it once per model. Without it
+# the maps of other models stay on CHPC.
+#
 # --blocks FOLDER copies the patch layer of a block (scripts/chpc/region.sh
-# patches ... --page FOLDER): a few MB. With it and no NAME, nothing else is
-# copied.
+# patches ... --page FOLDER): a few MB. The layer of another model is the
+# folder FOLDER__RUN. With it and no NAME, nothing else is copied.
 #
 # Settings (environment, as for round2_pull.sh): CSDV_CHPC_HOST,
 # CSDV_CHPC_EXPORTS, and optionally CSDV_LOCAL_EXPORTS.
 
 set -euo pipefail
 
-DRY=() NAMES=() BLOCKS=()
+DRY=() NAMES=() BLOCKS=() VARIANTS=()
 while (($#)); do
     case "$1" in
         --dry-run) DRY=(--dry-run); shift ;;
         --blocks) BLOCKS+=("${2:?--blocks needs a folder name}"); shift 2 ;;
-        -h | --help) sed -n '2,20p' "$0"; exit 0 ;;
+        --variant) VARIANTS+=("${2:?--variant needs the name of a training run}"); shift 2 ;;
+        -h | --help) sed -n '2,/^$/p' "$0" | sed '$d'; exit 0 ;;
+        -*) echo "Unknown option: $1" >&2; exit 2 ;;
         *) NAMES+=("$1"); shift ;;
     esac
 done
@@ -43,7 +51,14 @@ for name in ${NAMES[@]+"${NAMES[@]}"}; do
     batch="$REPO/config/grid/$name.csv"
     [[ -f "$batch" ]] || { echo "ERROR: no batch file $batch" >&2; exit 1; }
     mapfile -t UNITS < <(grep -v '^#' "$batch" | tail -n +2 | cut -d, -f5 | grep .)
+    # The maps of other models, only the ones asked for. The rules are read
+    # in order, so they stand before the rule that takes a whole quad.
     LAYERS=() RUNS=()
+    if ((${#VARIANTS[@]})); then
+        LAYERS+=(--include='/*/*/models/')
+        for run in "${VARIANTS[@]}"; do LAYERS+=(--include="/*/*/models/$run/***"); done
+    fi
+    LAYERS+=(--exclude='/*/*/models/***')
     for unit in "${UNITS[@]}"; do
         LAYERS+=(--include="$unit/***")
         RUNS+=(--include="$unit/" --include="$unit/*.json" --include="$unit/objects.csv"

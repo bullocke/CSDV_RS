@@ -803,6 +803,13 @@ def merge_chips_cmd(out_dir: Path, runs: tuple[str, ...]) -> None:
     help="Folder of chm_cover.tif and chm_height.tif, in place of the "
     "export's. For one unit.",
 )
+@click.option(
+    "--variant",
+    default=None,
+    help="Training run of another checkpoint: read its map of every unit "
+    "(run_layers/<unit>/<tag>/models/NAME) in place of the default map. A "
+    "unit whose default map is of that run gives its default map.",
+)
 def patches_cmd(
     batches: tuple[Path, ...],
     unit_ids: tuple[str, ...],
@@ -814,6 +821,7 @@ def patches_cmd(
     min_ha: float,
     model_dir: Path | None,
     layers_dir: Path | None,
+    variant: str | None,
 ) -> None:
     """The maps of a block of units as one layer of patches.
 
@@ -847,6 +855,7 @@ def patches_cmd(
             run_tag=run_tag,
             model_dir=model_dir,
             layers_dir=layers_dir,
+            variant=variant,
         )
     except (FileNotFoundError, ValueError) as exc:
         raise click.ClickException(str(exc)) from exc

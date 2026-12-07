@@ -214,6 +214,8 @@ csdv pair patches --batch config/grid/indiana_block.csv --batch config/grid/indi
 scripts/chpc/region.sh patches indiana_block indiana_ring --page indiana     # the same on CHPC, as a job
 ```
 
+`--variant RUN` reads the map that another checkpoint made of every unit (`run_layers/<unit>/<tag>/models/RUN/`, written by `scripts/chpc/region.sh variant`) in place of the default map. A unit whose default map is of that training run gives its default map, so the name of any model that mapped a block reads the block. See "Maps of other checkpoints" in [grid_processing.md](grid_processing.md).
+
 A patch is a set of connected map cells (8 neighbours) at or above `--grow` (50%) that holds at least one cell at or above `--threshold` (90%), the core. `--grow 90` gives a plain cut at the threshold. Patches under `--min-ha` (0.3) are dropped, and holes under that size are filled. On one Indiana quad the three settings 90/90, 90/50 and 90/20 gave 414, 593 and 727 ha in 202, 289 and 368 patches: growth joins the fragments of one harvest and adds its thinned margin.
 
 Adjoining quad maps overlap by a strip of a few hundred metres, because each mosaic reaches past its quad. A cell therefore belongs to the quad that holds its centre. A patch that a quad edge cuts is found in both maps and joined when the block is processed (same pair of years, parts within 3 m). A part with no counterpart that stays under the smallest size is dropped. Quads whose image years differ give intervals that do not match, and their patches stay cut at the edge (`on_edge`).

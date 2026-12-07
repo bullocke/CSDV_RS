@@ -617,18 +617,34 @@ def status(
 @click.option("--no-quicklooks", is_flag=True)
 @click.option("--quicklook-res-m", default=3.0, show_default=True, type=float)
 @click.option("--overwrite-quicklooks", is_flag=True)
+@click.option(
+    "--variant",
+    default=None,
+    help="Copy only the map of this other checkpoint (<run>/models/NAME) to "
+    "run_layers/<unit>/<tag>/models/NAME. The default map and the rest of "
+    "the export are left as they are.",
+)
 def export(
     unit_id: str,
     run_tag: str,
     no_quicklooks: bool,
     quicklook_res_m: float,
     overwrite_quicklooks: bool,
+    variant: str | None,
 ) -> None:
     """Write a run's small download set to <export dir>/runs/<tag>/<unit>/."""
-    from csdv_core.grid.export import export_run
+    from csdv_core.grid.export import export_run, export_variant
     from csdv_core.grid.units import grid_paths
 
     _setup_logging()
+    if variant:
+        try:
+            files = export_variant(grid_paths(), unit_id, run_tag, variant)
+        except FileNotFoundError as exc:
+            raise click.ClickException(str(exc)) from exc
+        where = files[0].parent if files else "nothing"
+        click.echo(f"{where} ({len(files)} files)")
+        return
     try:
         result = export_run(
             grid_paths(),

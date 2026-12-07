@@ -70,6 +70,7 @@ __all__ = [
     "encode_onset",
     "export_quicklooks",
     "export_run",
+    "export_variant",
     "onset_colormap",
     "write_cog",
 ]
@@ -330,19 +331,48 @@ def export_layers(paths: GridPaths, unit_id: str, run_tag: str) -> list[Path]:
             dst = out_dir / rel
             dst.parent.mkdir(parents=True, exist_ok=True)
             written.append(Path(shutil.copy2(src, dst)))
-    model = run_dir / "model"
     # A map made again with another model must not leave files of the old one.
     shutil.rmtree(out_dir / "model", ignore_errors=True)
-    if model.is_dir():
-        for src in [*sorted(model.glob("*.tif")), model / "checkpoint.txt"]:
-            if not src.is_file():
-                continue
-            # The type rasters are drawings of the agent raster.
-            if src.name.startswith("type_"):
-                continue
-            dst = out_dir / "model" / src.name
-            dst.parent.mkdir(parents=True, exist_ok=True)
-            written.append(Path(shutil.copy2(src, dst)))
+    written.extend(_copy_model(run_dir / "model", out_dir / "model"))
+    return written
+
+
+def _copy_model(src_dir: Path, dst_dir: Path) -> list[Path]:
+    """Copy the rasters of a model's map and the note that names the model."""
+    written: list[Path] = []
+    if not src_dir.is_dir():
+        return written
+    for src in [*sorted(src_dir.glob("*.tif")), src_dir / "checkpoint.txt"]:
+        if not src.is_file():
+            continue
+        # The type rasters are drawings of the agent raster.
+        if src.name.startswith("type_"):
+            continue
+        dst_dir.mkdir(parents=True, exist_ok=True)
+        written.append(Path(shutil.copy2(src, dst_dir / src.name)))
+    return written
+
+
+def export_variant(
+    paths: GridPaths, unit_id: str, run_tag: str, name: str
+) -> list[Path]:
+    """Copy the map of another checkpoint beside the exported default map.
+
+    The map is read from ``<run>/models/<name>/`` and goes to
+    ``<exports>/run_layers/<unit>/<tag>/models/<name>/``. The default map
+    (``model/``) and every other exported file stay as they are, so this
+    can run while the unit is exported in full.
+
+    Raises:
+        FileNotFoundError: If the run has no map of that name.
+    """
+    src_dir = paths.run_dir(unit_id, run_tag) / "models" / name
+    if not src_dir.is_dir():
+        raise FileNotFoundError(f"No map of {name} at {src_dir}")
+    out_dir = paths.export_dir / "run_layers" / unit_id / run_tag / "models" / name
+    shutil.rmtree(out_dir, ignore_errors=True)
+    written = _copy_model(src_dir, out_dir)
+    logger.info("Exported the map of %s for %s: %d files", name, unit_id, len(written))
     return written
 
 

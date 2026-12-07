@@ -18,6 +18,22 @@
 #       stays in its run folder as model.prev.<job>. A quad that RUN has
 #       mapped already is skipped. Name only parts whose finish tasks have
 #       ended: a quad that is being finished must not be mapped twice.
+#       This changes the default map of a block. To try other models, use
+#       `variant`, which keeps the default.
+#   scripts/chpc/region.sh variant NAME... --checkpoint RUN [--checkpoint RUN2 ...]
+#                                  [--page FOLDER] [--no-patches] [--dry-run]
+#       Map the finished quads with other pair models, beside the default
+#       map: one array, a task per quad, which takes the checkpoints one
+#       after the other (scripts/slurm/run_grid_variant.sbatch). The map of
+#       RUN goes to models/RUN in the quad's run folder and in its exports
+#       (run_layers/<unit>/default/models/RUN). The default map, the page
+#       and the patch layer of the block stay as they are. A quad that RUN
+#       has mapped already is skipped, so the command is given again for
+#       what is left. When the array has ended, one job per RUN writes the
+#       patch layer of that model to $CSDV_EXPORT_DIR/blocks/FOLDER__RUN
+#       (FOLDER: the first NAME when --page is not given), unless
+#       --no-patches. At most CSDV_REGION_VARIANT_TASKS tasks run at once
+#       (default 20).
 #   scripts/chpc/region.sh page   NAME... [--page FOLDER] [--title TEXT] [--model-only] [--dry-run]
 #       One web page for the quads of all the names: NAIP per year and the
 #       model's loss and cause per interval, as map tiles (`csdv grid
@@ -32,7 +48,7 @@
 #       drawn (minutes). When $CSDV_EXPORT_DIR/blocks/FOLDER/patches.gpkg
 #       exists (region.sh patches ... --page FOLDER), the page also draws
 #       every patch in the colour of its one cause.
-#   scripts/chpc/region.sh patches NAME... [--page FOLDER] [--previous] [--dry-run]
+#   scripts/chpc/region.sh patches NAME... [--page FOLDER] [--previous] [--variant RUN] [--dry-run]
 #       The maps of all the names as one layer of patches (`csdv pair
 #       patches`, one CPU job of minutes): patches.gpkg and patches.csv with
 #       dates, area, probability, cause and the change in canopy cover and
@@ -41,10 +57,12 @@
 #       scripts/chpc/region_pull.sh --blocks FOLDER copies to a laptop.
 #       --previous takes the map each quad had before its last remap
 #       (model.prev.<job> of its run) and writes to FOLDER_previous: two
-#       models on the same ground.
+#       models on the same ground. --variant RUN takes the map that
+#       `variant` made with RUN and writes to FOLDER__RUN.
 #   scripts/chpc/region.sh status NAME...
 #       Quads that are not exported yet, your jobs, the disk use and the
-#       years of every quad, and the model that mapped it.
+#       years of every quad, the model of its default map, and the other
+#       models that have mapped it.
 #
 # NAME defaults to indiana_block.
 #
@@ -72,16 +90,20 @@ set -euo pipefail
 
 STEP="${1:-}"
 [[ -n "$STEP" ]] && shift
-NAMES=() DRY=() CKPT_ARG="" TITLE="" PAGE="" PREVIOUS=0 MODEL_ONLY=0
+NAMES=() DRY=() CKPT_ARGS=() TITLE="" PAGE="" PREVIOUS=0 MODEL_ONLY=0
+VARIANT="" NO_PATCHES=0 AFTER=""
 while (($#)); do
     case "$1" in
         --dry-run) DRY=(--dry-run); shift ;;
         --previous) PREVIOUS=1; shift ;;
         --model-only) MODEL_ONLY=1; shift ;;
-        --checkpoint) CKPT_ARG="${2:?--checkpoint needs a run or a path}"; shift 2 ;;
+        --no-patches) NO_PATCHES=1; shift ;;
+        --checkpoint) CKPT_ARGS+=("${2:?--checkpoint needs a run or a path}"); shift 2 ;;
+        --after) AFTER="${2:?--after needs a job ID}"; shift 2 ;;
+        --variant) VARIANT="${2:?--variant needs the name of a training run}"; shift 2 ;;
         --page) PAGE="${2:?--page needs a folder name}"; shift 2 ;;
         --title) TITLE="${2:?--title needs a text}"; shift 2 ;;
-        -h | --help) sed -n '2,63p' "$0"; exit 0 ;;
+        -h | --help) sed -n '2,/^$/p' "$0" | sed '$d'; exit 0 ;;
         -*) echo "Unknown option: $1" >&2; exit 2 ;;
         *) NAMES+=("$1"); shift ;;
     esac
@@ -105,8 +127,15 @@ for name in "${NAMES[@]}"; do
     fi
 done
 
-CKPT="${CKPT_ARG:-${CSDV_REGION_CHECKPOINT:-reserved_norejsf_s0}}"
-[[ "$CKPT" == */* ]] || CKPT="$CSDV_RESULTS_ROOT/pairmodel/$CKPT/best.pt"
+# ckpt_path RUN: best.pt of a training run, or the path that was given.
+ckpt_path() {
+    if [[ "$1" == */* ]]; then echo "$1"; else echo "$CSDV_RESULTS_ROOT/pairmodel/$1/best.pt"; fi
+}
+if [[ "$STEP" != variant ]] && ((${#CKPT_ARGS[@]} > 1)); then
+    echo "ERROR: only the variant step takes more than one --checkpoint" >&2
+    exit 2
+fi
+CKPT="$(ckpt_path "${CKPT_ARGS[0]:-${CSDV_REGION_CHECKPOINT:-reserved_norejsf_s0}}")"
 read -r -a QUEUE_ARGS <<<"${CSDV_REGION_QUEUE_ARGS---worker-mem 48G --worker-hours 8}"
 
 # units NAME: the unit IDs of a batch, one a line.
@@ -201,6 +230,80 @@ MSG
                 --checkpoint "$CKPT" --remap --no-quicklooks
         done
         ;;
+    variant)
+        ((${#CKPT_ARGS[@]})) || { echo "ERROR: variant needs --checkpoint RUN" >&2; exit 2; }
+        PAGE="${PAGE:-${NAMES[0]}}"
+        CKPTS=() WANTS=()
+        for arg in "${CKPT_ARGS[@]}"; do
+            path="$(ckpt_path "$arg")"
+            [[ -f "$path" ]] || { echo "ERROR: no checkpoint at $path" >&2; exit 1; }
+            CKPTS+=("$path")
+            WANTS+=("$(basename "$(dirname "$path")")")
+        done
+        echo "Models: ${WANTS[*]}"
+        # Only quads with a default map: the rest belong to `block`. A quad
+        # is left out when every model has mapped it, as a variant or as its
+        # default map.
+        READY=() WAITING=0 JOB=""
+        for name in "${BATCHES[@]}"; do
+            N=0 HAVE=0
+            for unit in $(units "$name"); do
+                RUN="$CSDV_RESULTS_ROOT/disturbance/$unit/default"
+                if [[ ! -f "$RUN/summary.json" || ! -f "$RUN/model/checkpoint.txt" ]]; then
+                    WAITING=$((WAITING + 1))
+                    continue
+                fi
+                LIVE="$(cat "$RUN/model/checkpoint.txt")"
+                MISSING=0
+                for want in "${WANTS[@]}"; do
+                    [[ "$LIVE" == "$want" || -f "$RUN/models/$want/checkpoint.txt" ]] ||
+                        MISSING=1
+                done
+                if ((MISSING)); then
+                    READY+=("$unit")
+                    N=$((N + 1))
+                else
+                    HAVE=$((HAVE + 1))
+                fi
+            done
+            echo "== $name: $N quads to map, $HAVE have every map already"
+        done
+        ((WAITING)) && echo "$WAITING quads have no default map yet and are left out:" \
+            "give the command again when \`block\` has finished them."
+        if ((${#READY[@]} == 0)); then
+            echo "0 quads to map."
+        elif ((${#DRY[@]})); then
+            echo "would submit ${#READY[@]} tasks (${#WANTS[@]} maps each at most), the first:"
+            printf '  %s\n' "${READY[@]}" | head -5
+        else
+            mkdir -p "$CSDV_GRID_DIR/variants"
+            ROWS="$CSDV_GRID_DIR/variants/${PAGE}_$(date +%Y%m%dT%H%M%S).csv"
+            { echo unit; printf '%s\n' "${READY[@]}"; } >"$ROWS"
+            # shellcheck disable=SC2086
+            JOB="$(sbatch --parsable $CSDV_SBATCH_CPU --job-name="csdv_variant_$PAGE" \
+                --array="1-${#READY[@]}%${CSDV_REGION_VARIANT_TASKS:-20}" \
+                --output="$CSDV_LOG_DIR/%x-%A_%a.out" \
+                scripts/slurm/run_grid_variant.sbatch "$ROWS" default "${CKPTS[@]}")"
+            JOB="${JOB%%;*}"
+            echo "variant array: $JOB, ${#READY[@]} tasks. Rows: $ROWS"
+            echo "A task's log ends with \"done\": tail -n 4 $CSDV_LOG_DIR/csdv_variant_$PAGE-${JOB}_1.out"
+        fi
+        if ((NO_PATCHES)); then
+            :
+        elif ((${#DRY[@]})); then
+            for want in "${WANTS[@]}"; do
+                echo "would write the patch layer of $want to $CSDV_EXPORT_DIR/blocks/${PAGE}__$want"
+            done
+        else
+            # The layers follow the array, whatever the state of its tasks:
+            # a quad without the map is named in the log of the patch job.
+            # With nothing left to map they are made now.
+            for want in "${WANTS[@]}"; do
+                scripts/chpc/region.sh patches "${NAMES[@]}" --page "$PAGE" \
+                    --variant "$want" ${JOB:+--after "$JOB"}
+            done
+        fi
+        ;;
     page)
         ROOT="${CSDV_REGION_PAGE_DIR:-${CSDV_PUBLIC_HTML:?set CSDV_PUBLIC_HTML or CSDV_REGION_PAGE_DIR in scripts/chpc/env.sh}/csdv_blocks}"
         PAGE="${PAGE:-${NAMES[0]}}"
@@ -237,6 +340,10 @@ MSG
     patches)
         PAGE="${PAGE:-${NAMES[0]}}"
         EXPORTS="$CSDV_EXPORT_DIR"
+        if ((PREVIOUS)) && [[ -n "$VARIANT" ]]; then
+            echo "ERROR: give --previous or --variant, not both" >&2
+            exit 2
+        fi
         if ((PREVIOUS)); then
             # A folder laid out as the exports, with links: the map each quad
             # had before its last remap, and the quad's cell layers.
@@ -258,14 +365,17 @@ MSG
             ((FOUND)) || exit 1
             PAGE="${PAGE}_previous"
         fi
+        # The map of another model (region.sh variant) has a layer of its own.
+        [[ -n "$VARIANT" ]] && PAGE="${PAGE}__$VARIANT"
         OUT="$CSDV_EXPORT_DIR/blocks/$PAGE"
         read -r -a CPU <<<"$CSDV_SBATCH_CPU"
         CMD=(sbatch --parsable "${CPU[@]}" --job-name="csdv_patches_$PAGE"
-            --mem=24G --output="$CSDV_LOG_DIR/%x-%j.out"
-            scripts/slurm/run_csdv_cpu.sbatch pair patches --out "$OUT"
+            --mem=24G --output="$CSDV_LOG_DIR/%x-%j.out")
+        [[ -n "$AFTER" ]] && CMD+=(--dependency="afterany:$AFTER")
+        CMD+=(scripts/slurm/run_csdv_cpu.sbatch pair patches --out "$OUT"
             --export-dir "$EXPORTS")
+        [[ -n "$VARIANT" ]] && CMD+=(--variant "$VARIANT")
         for name in "${BATCHES[@]}"; do CMD+=(--batch "config/grid/$name.csv"); done
-        ((MODEL_ONLY)) && CMD+=(--overwrite-model)
         if ((${#DRY[@]})); then
             printf 'would submit:'; printf ' %q' "${CMD[@]}"; echo
         else
@@ -283,15 +393,18 @@ MSG
             csdv grid queue-status --name "$name" \
                 >"$CSDV_EXPORT_DIR/checks/$name/queue_status.txt" 2>&1 || true
             echo
-            echo "== Disk use (mosaics, height models), years and model per quad"
+            echo "== Disk use (mosaics, height models), model, other models and years per quad"
             {
-                echo "unit naip naip_chm model years"
+                echo "unit naip naip_chm model variants years"
                 for unit in $(units "$name"); do
                     a="$(du -shL "$CSDV_DATA_ROOT/naip/$unit" 2>/dev/null | cut -f1)"
                     b="$(du -shL "$CSDV_DATA_ROOT/naip_chm/$unit" 2>/dev/null | cut -f1)"
                     m="$(cat "$CSDV_RESULTS_ROOT/disturbance/$unit/default/model/checkpoint.txt" 2>/dev/null || true)"
+                    v="$(for d in "$CSDV_RESULTS_ROOT/disturbance/$unit/default/models"/*/; do
+                        if [[ -f "$d/checkpoint.txt" ]]; then basename "$d"; fi
+                    done | tr '\n' ',' | sed 's/,$//')"
                     y="$(ls "$CSDV_DATA_ROOT/naip_chm/$unit" 2>/dev/null | tr '\n' ',' | sed 's/,$//')"
-                    echo "$unit ${a:--} ${b:--} ${m:--} ${y:--}"
+                    echo "$unit ${a:--} ${b:--} ${m:--} ${v:--} ${y:--}"
                 done
             } | tee "$CSDV_EXPORT_DIR/checks/$name/disk_use.txt" | column -t
             echo
@@ -306,7 +419,7 @@ MSG
             uniq -c -f1 | head -20 || true
         ;;
     *)
-        echo "usage: $0 block|remap|page|patches|status NAME... [--checkpoint RUN] [--page FOLDER] [--title TEXT] [--dry-run]" >&2
+        echo "usage: $0 block|remap|variant|page|patches|status NAME... [--checkpoint RUN] [--page FOLDER] [--title TEXT] [--dry-run]" >&2
         exit 2
         ;;
 esac
