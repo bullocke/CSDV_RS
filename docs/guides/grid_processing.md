@@ -120,7 +120,7 @@ scripts/chpc/region.sh variant blue_ridge --checkpoint RUN # map them with anoth
 
 - **Patches of the block.** `scripts/chpc/region.sh patches NAME... --page FOLDER` runs `csdv pair patches` in one CPU job of minutes and writes the block's patch layer to `$CSDV_EXPORT_DIR/blocks/FOLDER` (see "Patches" in [pair_model.md](pair_model.md)). Its `seams.csv` compares the maps of adjoining quads on the strip that both cover, and its `background.csv` names the quads and dates on which the height model is off. With `--previous` the step takes the map each quad had before its last remap (`model.prev.<job>` in its run folder) and writes to `FOLDER_previous`, so two models can be compared on the same ground.
 
-`scripts/chpc/region_pull.sh` brings the cell layers and model maps of a block to the laptop, about 25 MB per quad. `scripts/chpc/region_pull.sh --blocks FOLDER` brings the patch layer alone, a few MB.
+`scripts/chpc/region_pull.sh` brings the cell layers and model maps of a block to the laptop, about 25 MB per quad. `scripts/chpc/region_pull.sh --blocks FOLDER` brings the patch layer alone, a few MB. A name can be a batch file or a block cut into parts (`vermont` stands for `vermont_1` to `vermont_4`). The script opens one SSH connection, sends every copy through it and keeps it open for eight hours (`CSDV_SSH_PERSIST`), so one command with several names, models and folders asks for the password and the phone once, and so do later runs in that time. A copy that breaks is tried again twice, a second run copies only what is missing, and a patch folder that is not on CHPC gives a warning at the end. `scripts/chpc/region_pull.sh --logout` closes the connection.
 
 Three faults and what to do about them:
 
@@ -160,6 +160,20 @@ exports/blocks/<folder>__<run>/                   the patch layer of another che
 - **Patch layers.** When the array has ended, one job per model writes `blocks/FOLDER__RUN` (`csdv pair patches --variant RUN`). `FOLDER` is the first name, or `--page FOLDER`: give `--page indiana` for the four Indiana batch files. A quad without the model's map is named in the job's log. `--no-patches` leaves the layers out.
 - **Time.** The map step alone took 335 s for a box of 5.1 km with seven dates on 8 threads. A quad has about five times as many blocks, so a quad and a checkpoint should take 25 to 30 minutes. This is an estimate until the first block has run, and each task's log gives the seconds per checkpoint.
 - **The pull.** Without `--variant`, `region_pull.sh` leaves the maps of other models on CHPC. A map is about 5 MB per quad and model.
+- **A page that compares the models.** `csdv grid webmap --model RUN` (repeatable) builds a page with a switch between the runs in place of a page of the default map. The layers of each run go to `t/<run>/`, the number keys 1, 2, 3 put one model's map in place of another, and a layer "Agreement" (key `A`) shows per cell which of the models flag it at the threshold: all, some, or one alone. `--model-patches RUN=PATH` gives a run its patch layer, `--layers cause,patch` leaves the probability layer out, and `--no-naip` builds the page without image tiles, for a laptop that holds the maps and not the mosaics. Such a page draws the newest NAIP of the USDA image service at 0.6 m (button "USDA NAIP") or online imagery under the maps. `--naip-url ADDRESS --years 2022,2025` draws the image tiles of a page of the block that already stands on a web server. For a block of 80 quads, three models and six intervals (two layers per model and the agreement layer) the tiles take 21 minutes on a laptop with four workers and 130 MB. On CHPC the same command runs as one CPU job with `--export-dir "$CSDV_EXPORT_DIR"` (`scripts/slurm/run_csdv_cpu.sbatch grid webmap ...`), and the page can go to the web folder.
+
+```bash
+E=results/chpc_exports
+csdv grid webmap --batch config/grid/vermont_1.csv --batch config/grid/vermont_2.csv \
+    --batch config/grid/vermont_3.csv --batch config/grid/vermont_4.csv \
+    --export-dir $E --out results/regional_map/compare/page/vermont --title "Vermont: three models" \
+    --model reserved_norejsf_s0 --model wind_b_s0 --model wind_c_s0 \
+    --model-patches reserved_norejsf_s0=$E/blocks/vermont/patches.gpkg \
+    --model-patches wind_b_s0=$E/blocks/vermont__wind_b_s0/patches.gpkg \
+    --model-patches wind_c_s0=$E/blocks/vermont__wind_c_s0/patches.gpkg \
+    --layers cause,patch --no-naip
+python -m http.server 8770 --directory results/regional_map/compare/page   # then open localhost:8770
+```
 
 ## A unit made on one machine
 

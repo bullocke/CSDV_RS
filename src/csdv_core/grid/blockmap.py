@@ -15,6 +15,12 @@ Output: a static folder for a web server:
 - ``quads.js``: the outline of every quad with its image dates and the model
   that mapped it.
 
+With ``models`` the page compares several checkpoints on the same ground: the
+layers of each go to ``t/<run>/<layer>``, the page has a switch between them,
+and a layer ``agree`` shows per cell which of the models flag it. Their maps
+are those of ``csdv grid export --variant`` (``run_layers/<unit>/<tag>/
+models/<run>``), or the default map of a quad when it is of that run.
+
 Every layer is warped to one Web Mercator mosaic with ``gdalwarp`` and cut
 with ``gdal2tiles.py``, both of the GDAL that the environment holds. The NAIP
 tiles end at zoom 14, which is 3.3 to 4.1 m on the ground between 45 and 31
@@ -48,6 +54,11 @@ __all__ = ["BlockmapConfig", "BlockmapResult", "build_blockmap", "tile_resolutio
 #: Probability (percent) below which the probability layer is transparent.
 PROB_FLOOR = 20
 _PROB_RGB = (255, 43, 214)
+#: Agreement layer: a cell that every model flags, one that some but not all
+#: flag, and one that a single model flags (in the order of ``models``).
+AGREE_ALL = (255, 255, 255)
+AGREE_SOME = (255, 217, 47)
+AGREE_ONE = ((37, 125, 224), (244, 114, 48), (0, 184, 148), (238, 127, 172))
 #: Pixels of a tile side. Fewer and larger files than the usual 256.
 TILE_PX = 512
 _WORLD_M = 40075016.685578486
@@ -81,6 +92,16 @@ class BlockmapConfig:
         patches: The patch layer of the block (``patches.gpkg`` of ``csdv
             pair patches``), or None. With it the page has a third layer of
             the model: every patch in the colour of its one cause.
+        models: Training runs to compare, in the order of the page's
+            switch. Empty for a page of the default map alone.
+        model_patches: The patch layer of each run of ``models`` that has
+            one, as ``(run, path)``.
+        layers: Only these layers of a model (``prob``, ``cause``,
+            ``patch``), or None for all.
+        naip: Draw image tiles. False for a page of the model's layers over
+            online imagery, for a block whose mosaics are elsewhere.
+        naip_url: Address of another page of the same block. Its image tiles
+            of ``years`` are drawn in place of tiles of this page.
         overwrite: Cut layers again whose tiles exist.
         overwrite_model: Cut the layers of the model again and keep the
             images, for a block that was mapped again.
@@ -102,6 +123,11 @@ class BlockmapConfig:
     budget_gb: float | None = None
     tmp_dir: Path | None = None
     patches: Path | None = None
+    models: tuple[str, ...] = ()
+    model_patches: tuple[tuple[str, Path], ...] = ()
+    layers: tuple[str, ...] | None = None
+    naip: bool = True
+    naip_url: str | None = None
     overwrite: bool = False
     overwrite_model: bool = False
 
@@ -214,8 +240,22 @@ def _naip_years(cfg: BlockmapConfig, unit: str) -> set[int]:
     return years
 
 
-def _model_dir(cfg: BlockmapConfig, unit: str) -> Path:
-    return Path(cfg.export_dir) / "run_layers" / unit / cfg.run_tag / "model"
+def _model_dir(cfg: BlockmapConfig, unit: str, model: str | None = None) -> Path:
+    """Folder of a unit's map: the default map, or that of a training run.
+
+    A run's map is ``models/<run>``. A unit whose default map is of that run
+    gives its default map, as :func:`csdv_core.pairmodel.patches._map_dir`
+    does. A run without a map of the unit gives a folder that does not exist.
+    """
+    base = Path(cfg.export_dir) / "run_layers" / unit / cfg.run_tag
+    if model is None:
+        return base / "model"
+    own = base / "models" / model
+    note = base / "model" / "checkpoint.txt"
+    if not own.is_dir() and note.is_file():
+        if note.read_text(encoding="utf-8").strip() == model:
+            return base / "model"
+    return own
 
 
 def _interval_key(description: str) -> str:
@@ -274,8 +314,12 @@ def _render_model(
     tmp: Path,
     bbox_4326: tuple[float, float, float, float] | None = None,
     patches: tuple[Any, str] | None = None,
+    model: str | None = None,
 ) -> tuple[dict[str, dict[str, Path]], dict[str, str]]:
     """RGBA rasters of one unit's map: per interval a probability and a cause.
+
+    With ``model`` the map of that training run is drawn, and the files carry
+    its name. ``cfg.layers`` leaves layers out.
 
     With ``patches`` (the layer and its cause column, from
     :func:`read_patches`) a third raster per interval, ``patch``, draws every
@@ -296,7 +340,9 @@ def _render_model(
 
     from csdv_core.pairmodel.predict import AGENT_COLOURS
 
-    folder = _model_dir(cfg, unit)
+    folder = _model_dir(cfg, unit, model)
+    stem = f"{unit}_{model}" if model else unit
+    wanted = set(cfg.layers) if cfg.layers is not None else {"prob", "cause", "patch"}
     prob_path = folder / f"prob_forest_{unit}.tif"
     if not prob_path.is_file():
         prob_path = folder / f"prob_{unit}.tif"
@@ -342,14 +388,16 @@ def _render_model(
         share = np.where(prob[band] == 255, 0, prob[band]).astype(np.float32)
         alpha = np.clip((share - PROB_FLOOR) / (100 - PROB_FLOOR), 0, 1)
         alpha = np.where(share >= PROB_FLOOR, 70 + alpha * 170, 0).astype(np.uint8)
-        rgba = np.zeros((4, *share.shape), dtype=np.uint8)
-        for i, value in enumerate(_PROB_RGB):
-            rgba[i] = value
-        rgba[3] = alpha
-        paths = {"prob": tmp / f"{unit}_prob_{key}.tif"}
-        with rasterio.open(paths["prob"], "w", **profile) as dst:
-            dst.write(rgba)
-        if agent is not None:
+        paths: dict[str, Path] = {}
+        if "prob" in wanted:
+            rgba = np.zeros((4, *share.shape), dtype=np.uint8)
+            for i, value in enumerate(_PROB_RGB):
+                rgba[i] = value
+            rgba[3] = alpha
+            paths["prob"] = tmp / f"{stem}_prob_{key}.tif"
+            with rasterio.open(paths["prob"], "w", **profile) as dst:
+                dst.write(rgba)
+        if agent is not None and "cause" in wanted:
             flagged = share >= cfg.threshold
             cause = np.zeros((4, *share.shape), dtype=np.uint8)
             for code, colour in AGENT_COLOURS.items():
@@ -357,10 +405,10 @@ def _render_model(
                 for i in range(3):
                     cause[i][hit] = colour[i]
                 cause[3][hit] = 235
-            paths["cause"] = tmp / f"{unit}_cause_{key}.tif"
+            paths["cause"] = tmp / f"{stem}_cause_{key}.tif"
             with rasterio.open(paths["cause"], "w", **profile) as dst:
                 dst.write(cause)
-        if patches is not None:
+        if patches is not None and "patch" in wanted:
             codes = _patch_codes(
                 *patches, key, share.shape, profile["transform"], profile["crs"]
             )
@@ -372,11 +420,104 @@ def _render_model(
                 for i in range(3):
                     drawn[i][hit] = colour[i]
                 drawn[3][hit] = 235
-            paths["patch"] = tmp / f"{unit}_patch_{key}.tif"
+            paths["patch"] = tmp / f"{stem}_patch_{key}.tif"
             with rasterio.open(paths["patch"], "w", **profile) as dst:
                 dst.write(drawn)
         written[key] = paths
     return written, dates
+
+
+def agree_codes(flags: list[np.ndarray]) -> np.ndarray:
+    """Which models flag each cell, as one code per cell.
+
+    Args:
+        flags: One bool array per model, in the order of the page's switch.
+
+    Returns:
+        uint8: 0 where no model flags the cell, 255 where all do, 254 where
+        some but not all do, and the model's position from 1 where one alone
+        does. Two models have no "some" class.
+    """
+    count = np.zeros(flags[0].shape, dtype=np.uint8)
+    single = np.zeros(flags[0].shape, dtype=np.uint8)
+    for position, flag in enumerate(flags, start=1):
+        count += flag
+        single[flag] = position
+    codes = np.where(count == 1, single, 0).astype(np.uint8)
+    codes[(count > 1) & (count < len(flags))] = 254
+    codes[(count == len(flags)) & (count > 0)] = 255
+    return codes
+
+
+def _render_agree(
+    cfg: BlockmapConfig,
+    unit: str,
+    tmp: Path,
+    bbox_4326: tuple[float, float, float, float] | None = None,
+) -> dict[str, Path]:
+    """RGBA rasters of one unit: per interval, which of the models flag a cell.
+
+    A unit that lacks the map of one of the models, or whose maps differ in
+    grid or dates, has no agreement layer.
+
+    Returns:
+        ``{interval key: path}``.
+    """
+    import rasterio
+
+    stacks, names, profile, own = [], None, None, None
+    for model in cfg.models:
+        folder = _model_dir(cfg, unit, model)
+        path = folder / f"prob_forest_{unit}.tif"
+        if not path.is_file():
+            path = folder / f"prob_{unit}.tif"
+        if not path.is_file():
+            return {}
+        with rasterio.open(path) as src:
+            if names is None:
+                names = list(src.descriptions)
+                profile = {
+                    "driver": "GTiff", "height": src.height, "width": src.width,
+                    "count": 4, "dtype": "uint8", "crs": src.crs,
+                    "transform": src.transform, "compress": "deflate",
+                }  # fmt: skip
+                if bbox_4326 is not None:
+                    from csdv_core.pairmodel.patches import UnitMap, owned_cells
+
+                    own = owned_cells(
+                        UnitMap(
+                            unit, None, None, src.transform, src.crs.to_epsg(), [],
+                            bbox_4326=bbox_4326, shape=(src.height, src.width),
+                        )
+                    )  # fmt: skip
+            elif list(src.descriptions) != names or (
+                src.height,
+                src.width,
+            ) != (profile["height"], profile["width"]):
+                logger.warning("%s: the maps of the models differ, no agreement", unit)
+                return {}
+            stacks.append(src.read())
+    written: dict[str, Path] = {}
+    for band, name in enumerate(names or []):
+        if not name or "_" not in name:
+            continue
+        flags = [(s[band] != 255) & (s[band] >= cfg.threshold) for s in stacks]
+        if own is not None:
+            flags = [f & own for f in flags]
+        codes = agree_codes(flags)
+        rgba = np.zeros((4, *codes.shape), dtype=np.uint8)
+        table = {255: AGREE_ALL, 254: AGREE_SOME}
+        table |= {n + 1: AGREE_ONE[n % len(AGREE_ONE)] for n in range(len(stacks))}
+        for code, colour in table.items():
+            hit = codes == code
+            for i in range(3):
+                rgba[i][hit] = colour[i]
+            rgba[3][hit] = 235
+        key = _interval_key(name)
+        written[key] = tmp / f"{unit}_agree_{key}.tif"
+        with rasterio.open(written[key], "w", **profile) as dst:
+            dst.write(rgba)
+    return written
 
 
 def _folder_bytes(folder: Path) -> int:
@@ -428,64 +569,88 @@ def build_blockmap(cfg: BlockmapConfig) -> BlockmapResult:
     tmp = Path(cfg.tmp_dir) if cfg.tmp_dir else out / "_tmp"
     tmp.mkdir(parents=True, exist_ok=True)
 
-    years = sorted(set().union(*(_naip_years(cfg, u.unit_id) for u in units)))
-    if cfg.years is not None:
-        years = [y for y in years if y in set(cfg.years)]
-    if not years:
-        raise ValueError("None of the units has a NAIP mosaic or quicklook")
+    if cfg.naip_url:
+        if not cfg.years:
+            raise ValueError("Name the image years of the other page (years)")
+        years = []
+    elif cfg.naip:
+        years = sorted(set().union(*(_naip_years(cfg, u.unit_id) for u in units)))
+        if cfg.years is not None:
+            years = [y for y in years if y in set(cfg.years)]
+        if not years:
+            raise ValueError("None of the units has a NAIP mosaic or quicklook")
+    else:
+        years = []
 
     # The model's maps first: they are small, and they give the image dates.
+    # One pass per model of the comparison, or one for the default map.
     info: dict[str, dict[str, Any]] = {}
-    by_interval: dict[str, dict[str, list[Path]]] = {}
+    intervals_seen: set[str] = set()
+    kinds_seen: set[str] = set()
     without_map: list[str] = []
-    patches = read_patches(Path(cfg.patches)) if cfg.patches else None
-    for unit in units:
-        box = unit.bbox_4326 if unit.kind == "cell" else None
-        rendered, dates = _render_model(cfg, unit.unit_id, tmp, box, patches)
-        note = _model_dir(cfg, unit.unit_id) / "checkpoint.txt"
-        info[unit.unit_id] = {
-            "dates": dates,
-            "model": note.read_text(encoding="utf-8").strip() if note.is_file() else "",
-        }
-        if not rendered:
-            without_map.append(unit.unit_id)
-        for key, paths in rendered.items():
-            for kind, path in paths.items():
-                by_interval.setdefault(key, {}).setdefault(kind, []).append(path)
-    intervals = sorted(by_interval)
-    kinds = sorted({kind for layers in by_interval.values() for kind in layers})
-    for key in intervals:
-        for kind, sources in by_interval[key].items():
-            target = tiles / f"{kind}_{key}"
-            again = cfg.overwrite or cfg.overwrite_model
-            if target.is_dir() and not again:
-                continue
-            mosaic = tmp / f"{kind}_{key}.tif"
-            started = time.monotonic()
-            _mosaic(
-                sources,
-                mosaic,
-                cfg.model_zoom,
-                resampling="near",
-                bands=None,
-                threads=cfg.workers,
-            )
-            _tiles(
-                mosaic,
-                target,
-                (cfg.min_zoom, cfg.model_zoom),
-                resampling="near",
-                driver="PNG",
-                quality=cfg.quality,
-                workers=cfg.workers,
-            )
-            mosaic.unlink()
-            logger.info(
-                "Model layer %s of %s cut in %.0f s",
-                kind,
-                key,
-                time.monotonic() - started,
-            )
+    again = cfg.overwrite or cfg.overwrite_model
+    patch_paths = dict(cfg.model_patches)
+    patch_cause: str | None = None
+
+    def cut(sources: list[Path], target: Path, label: str) -> None:
+        if target.is_dir() and not again:
+            return
+        mosaic = tmp / f"{label}.tif"
+        started = time.monotonic()
+        _mosaic(
+            sources, mosaic, cfg.model_zoom, resampling="near", bands=None,
+            threads=cfg.workers,
+        )  # fmt: skip
+        _tiles(
+            mosaic, target, (cfg.min_zoom, cfg.model_zoom), resampling="near",
+            driver="PNG", quality=cfg.quality, workers=cfg.workers,
+        )  # fmt: skip
+        mosaic.unlink()
+        logger.info("Model layer %s cut in %.0f s", label, time.monotonic() - started)
+
+    for model in cfg.models or (None,):
+        by_interval: dict[str, dict[str, list[Path]]] = {}
+        patch_path = patch_paths.get(model) if model else cfg.patches
+        patches = read_patches(Path(patch_path)) if patch_path else None
+        if patches is not None:
+            patch_cause = patches[1]
+        for unit in units:
+            box = unit.bbox_4326 if unit.kind == "cell" else None
+            rendered, dates = _render_model(cfg, unit.unit_id, tmp, box, patches, model)
+            note = _model_dir(cfg, unit.unit_id, model) / "checkpoint.txt"
+            name = note.read_text(encoding="utf-8").strip() if note.is_file() else ""
+            held = info.setdefault(unit.unit_id, {"dates": {}, "model": ""})
+            held["dates"] |= dates
+            if name and rendered:
+                held["model"] = ", ".join(filter(None, [held["model"], name]))
+            if not rendered and unit.unit_id not in without_map:
+                without_map.append(unit.unit_id)
+            for key, paths in rendered.items():
+                for kind, path in paths.items():
+                    by_interval.setdefault(key, {}).setdefault(kind, []).append(path)
+        intervals_seen |= set(by_interval)
+        for key in sorted(by_interval):
+            for kind, sources in by_interval[key].items():
+                kinds_seen.add(kind)
+                folder = tiles / model if model else tiles
+                label = f"{model}_{kind}_{key}" if model else f"{kind}_{key}"
+                cut(sources, folder / f"{kind}_{key}", label)
+                for source in sources:
+                    source.unlink()
+        patches = None  # a block's patch layer is large: let it go
+    if len(cfg.models) > 1:
+        agree: dict[str, list[Path]] = {}
+        for unit in units:
+            box = unit.bbox_4326 if unit.kind == "cell" else None
+            for key, path in _render_agree(cfg, unit.unit_id, tmp, box).items():
+                agree.setdefault(key, []).append(path)
+        for key in sorted(agree):
+            kinds_seen.add("agree")
+            cut(agree[key], tiles / f"agree_{key}", f"agree_{key}")
+            for source in agree[key]:
+                source.unlink()
+    intervals = sorted(intervals_seen)
+    kinds = sorted(kinds_seen)
 
     drawn_years: list[int] = []
     for n, year in enumerate(years):
@@ -543,10 +708,10 @@ def build_blockmap(cfg: BlockmapConfig) -> BlockmapResult:
     page = {
         "title": cfg.title,
         "bounds": [[south, west], [north, east]],
-        "years": drawn_years,
+        "years": sorted(cfg.years) if cfg.naip_url else drawn_years,
         "intervals": intervals,
         "kinds": kinds,
-        "patch_cause": patches[1] if patches else None,
+        "patch_cause": patch_cause,
         "tile_px": TILE_PX,
         "min_zoom": cfg.min_zoom,
         "naip_zoom": cfg.naip_zoom,
@@ -559,7 +724,23 @@ def build_blockmap(cfg: BlockmapConfig) -> BlockmapResult:
             {"name": AGENT_NAMES[code - 1], "rgb": list(colour[:3])}
             for code, colour in AGENT_COLOURS.items()
         ],
-        "models": sorted({v["model"] for v in info.values() if v["model"]}),
+        "models": sorted(
+            {m for v in info.values() for m in v["model"].split(", ") if m}
+        ),
+        "variants": list(cfg.models),
+        "agree": (
+            {
+                "all": list(AGREE_ALL),
+                "some": list(AGREE_SOME) if len(cfg.models) > 2 else None,
+                "one": [
+                    {"model": m, "rgb": list(AGREE_ONE[n % len(AGREE_ONE)])}
+                    for n, m in enumerate(cfg.models)
+                ],
+            }
+            if "agree" in kinds
+            else None
+        ),
+        "naip_url": cfg.naip_url.rstrip("/") if cfg.naip_url else None,
         "quads": len(units),
         "without_map": without_map,
     }

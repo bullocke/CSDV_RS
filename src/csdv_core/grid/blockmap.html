@@ -54,6 +54,8 @@
   <p class="muted" id="imagenote"></p>
 
   <h2>Model, by interval</h2>
+  <div class="row" id="variants"></div>
+  <p class="muted" id="variantnote"></p>
   <div class="row" id="intervals"></div>
   <div class="row" style="margin-top:6px" id="kinds"></div>
   <p class="muted">Opacity</p>
@@ -65,7 +67,8 @@
   <h2>Keys</h2>
   <p class="muted"><kbd>F</kbd> flips the image between the two dates of the interval.
   <kbd>M</kbd> hides and shows the model. <kbd>←</kbd> <kbd>→</kbd> change the interval.
-  <kbd>Q</kbd> shows the quad outlines. Click an outline for the image dates of that quad.</p>
+  <kbd>Q</kbd> shows the quad outlines. Click an outline for the image dates of that quad.
+  <span id="variantkeys"></span></p>
 
   <h2>Place</h2>
   <div class="row">
@@ -95,7 +98,10 @@
   const TAGS = [["false_alarm", "False alarm"], ["missed", "Missed loss"],
     ["wrong_cause", "Wrong cause"], ["wrong_date", "Wrong interval"],
     ["seam", "Seam between quads"], ["good", "Good"], ["other", "Other"]];
-  const KIND_NAMES = { cause: "Cause", prob: "Probability" };
+  const KIND_NAMES = { cause: "Cause", prob: "Probability", agree: "Agreement" };
+  const V = P.variants || [];
+  // Sharp NAIP of the newest year the USDA serves, cut per tile by its image service.
+  const USDA = "https://apps.geo.fpac.usda.gov/geo-imagery/rest/services/naip/conus_naip/ImageServer/exportImage";
   if (P.kinds.includes("patch")) {
     KIND_NAMES.patch = "Cause of the patch";
     KIND_NAMES.cause = "Cause of the cell";
@@ -105,10 +111,12 @@
   $("title").textContent = P.title;
   $("summary").textContent = P.quads + " quads, " + P.years.length + " image years, " +
     P.intervals.length + " intervals" +
-    (P.models.length ? ". Model: " + P.models.join(", ") : "") +
+    (V.length ? ". Models compared: " + V.join(", ")
+      : P.models.length ? ". Model: " + P.models.join(", ") : "") +
     (P.without_map.length ? ". " + P.without_map.length + " quads have no model map yet" : "") + ".";
-  $("imagenote").textContent = "NAIP at about " + P.naip_m +
-    " m. Zoom in further for sharper online imagery of an unknown date.";
+  $("imagenote").textContent = (P.years.length ? "NAIP of a year at about " + P.naip_m + " m. " : "") +
+    "USDA NAIP: the newest NAIP of the place at 0.6 m (its year is not shown, and it may be newer than the map). " +
+    "Online: imagery of an unknown date.";
 
   const map = L.map("map", { zoomSnap: 0.5, maxZoom: 19 });
   map.fitBounds(P.bounds);
@@ -120,9 +128,19 @@
     { maxZoom: 19, attribution: "Imagery: Esri and its providers" }).addTo(map);
   L.control.scale({ imperial: false }).addTo(map);
 
-  // A tile of 512 pixels at file zoom z covers the map's tile of zoom z + 1.
-  function tiles(name, ext, deepest, pane, maxZoom) {
-    return L.tileLayer("t/" + name + "/{z}/{x}/{y}." + ext, {
+  // Leaflet hands over the map's zoom. A tile of 512 pixels is a tile of the
+  // zoom one step out (zoomOffset), which is the grid the box is worked out on.
+  const UsdaLayer = L.TileLayer.extend({
+    getTileUrl: function (c) {
+      const size = 2 * Math.PI * 6378137 / Math.pow(2, c.z + this.options.zoomOffset);
+      const left = -Math.PI * 6378137 + c.x * size, top = Math.PI * 6378137 - c.y * size;
+      return USDA + "?bbox=" + [left, top - size, left + size, top].map((v) => v.toFixed(3)).join(",") +
+        "&bboxSR=3857&imageSR=3857&size=512,512&format=jpgpng" +
+        "&interpolation=RSP_BilinearInterpolation&f=image";
+    }
+  });
+  function tiles(name, ext, deepest, pane, maxZoom, base) {
+    return L.tileLayer((base || "") + "t/" + name + "/{z}/{x}/{y}." + ext, {
       tileSize: P.tile_px, zoomOffset: -1, pane: pane,
       minNativeZoom: P.min_zoom + 1, maxNativeZoom: deepest + 1, maxZoom: maxZoom || 19,
       bounds: P.bounds, attribution: "NAIP (USDA), CSDV" });
@@ -131,7 +149,7 @@
   const state = { year: null, interval: P.intervals[P.intervals.length - 1] || null,
     kind: P.kinds.includes("patch") ? "patch"
       : P.kinds.includes("cause") ? "cause" : (P.kinds[0] || null), shown: true,
-    quads: true, noting: false };
+    quads: true, noting: false, model: V[0] || null };
   let naipLayer = null, modelLayer = null;
 
   function pairYears() {
@@ -140,14 +158,19 @@
   function draw() {
     if (naipLayer) map.removeLayer(naipLayer);
     naipLayer = null;
-    if (state.year !== null) {
+    if (state.year === "usda") {
+      naipLayer = new UsdaLayer("", { tileSize: 512, zoomOffset: -1, pane: "naip", minZoom: 12,
+        maxZoom: 19, bounds: P.bounds, attribution: "NAIP (USDA)" }).addTo(map);
+    } else if (state.year !== null) {
       // Two zoom steps beyond its deepest tiles the online imagery shows.
-      naipLayer = tiles("naip_" + state.year, "webp", P.naip_zoom, "naip", P.naip_zoom + 3).addTo(map);
+      naipLayer = tiles("naip_" + state.year, "webp", P.naip_zoom, "naip", P.naip_zoom + 3,
+        P.naip_url ? P.naip_url + "/" : "").addTo(map);
     }
     if (modelLayer) map.removeLayer(modelLayer);
     modelLayer = null;
     if (state.shown && state.interval && state.kind) {
-      modelLayer = tiles(state.kind + "_" + state.interval, "png", P.model_zoom, "model");
+      const folder = V.length && state.kind !== "agree" ? state.model + "/" : "";
+      modelLayer = tiles(folder + state.kind + "_" + state.interval, "png", P.model_zoom, "model");
       modelLayer.setOpacity($("opacity").value / 100).addTo(map);
     }
     const pair = pairYears();
@@ -157,6 +180,8 @@
     }
     for (const b of $("intervals").children)
       b.classList.toggle("on", state.interval === b.dataset.interval);
+    for (const b of $("variants").children)
+      b.classList.toggle("on", state.model === b.dataset.model && state.kind !== "agree");
     for (const b of $("kinds").children)
       b.classList.toggle("on", state.shown ? state.kind === b.dataset.kind : b.dataset.kind === "off");
     writeHash();
@@ -172,7 +197,19 @@
   }
   for (const y of P.years)
     button($("years"), y, { year: y }, () => { state.year = y; draw(); });
+  button($("years"), "USDA NAIP", { year: "usda" }, () => { state.year = "usda"; draw(); });
   button($("years"), "Online", { year: "null" }, () => { state.year = null; draw(); });
+  V.forEach((m, i) => button($("variants"), (i + 1) + " " + m, { model: m }, () => {
+    state.model = m; state.shown = true;
+    if (state.kind === "agree") state.kind = P.kinds.includes("patch") ? "patch" : "cause";
+    draw();
+  }));
+  if (V.length) {
+    $("variantnote").textContent = "The same ground mapped by " + V.length +
+      " models. A button or its number key puts that model's map in place of the other.";
+    $("variantkeys").innerHTML = "<kbd>1</kbd> to <kbd>" + V.length + "</kbd> change the model" +
+      (P.kinds.includes("agree") ? ", <kbd>A</kbd> shows their agreement." : ".");
+  }
   for (const key of P.intervals)
     button($("intervals"), key.replace("_", " to "), { interval: key }, () => {
       state.interval = key; state.shown = true;
@@ -215,6 +252,17 @@
     legend.appendChild(p);
     for (const c of P.causes)
       key("rgb(" + c.rgb.join(",") + ")", c.name.replace(/_/g, " "));
+  }
+  if (P.agree) {
+    const p = document.createElement("p");
+    p.className = "muted";
+    p.style.marginTop = "8px";
+    p.textContent = "Agreement: which of the models give a cell a probability of loss of " +
+      P.threshold + "% or more.";
+    legend.appendChild(p);
+    key("rgb(" + P.agree.all.join(",") + ")", V.length > 2 ? "All " + V.length + " models" : "Both models");
+    if (P.agree.some) key("rgb(" + P.agree.some.join(",") + ")", "Some, not all");
+    for (const o of P.agree.one) key("rgb(" + o.rgb.join(",") + ")", o.model + " alone");
   }
   if (P.kinds.includes("prob")) {
     const p = document.createElement("p");
@@ -306,7 +354,9 @@
         created: new Date().toISOString(), lon: +e.latlng.lng.toFixed(7), lat: +e.latlng.lat.toFixed(7),
         unit: unitAt(e.latlng), tag: select.value, comment: text.value.trim(),
         layer: state.shown ? state.kind : "off", interval: state.interval,
-        naip_year: state.year, background: state.year === null ? "online" : "naip",
+        model: V.length && state.kind !== "agree" ? state.model : null,
+        naip_year: typeof state.year === "number" ? state.year : null,
+        background: state.year === null ? "online" : state.year === "usda" ? "usda" : "naip",
         zoom: map.getZoom(), block: P.title });
       save(); listNotes(); map.closePopup(popup);
     };
@@ -350,21 +400,23 @@
   });
   function writeHash() {
     const c = map.getCenter();
-    const hash = "#" + [c.lat.toFixed(4), c.lng.toFixed(4), map.getZoom(), state.interval || ""].join(",");
+    const hash = "#" + [c.lat.toFixed(4), c.lng.toFixed(4), map.getZoom(), state.interval || ""]
+      .concat(V.length ? [state.model] : []).join(",");
     try { history.replaceState(null, "", hash); } catch (e) { /* file page */ }
   }
   function readHash() {
     const parts = location.hash.replace("#", "").split(",");
     if (parts.length < 2 || isNaN(parseFloat(parts[0])) || isNaN(parseFloat(parts[1]))) return;
     if (parts[3] && P.intervals.includes(parts[3])) state.interval = parts[3];
+    if (parts[4] && V.includes(parts[4])) state.model = parts[4];
     goTo(parseFloat(parts[0]), parseFloat(parts[1]), parseFloat(parts[2]) || 15);
   }
   readHash();
   map.on("moveend", writeHash);
   window.addEventListener("hashchange", () => {
-    const before = state.interval;
+    const before = state.interval + "|" + state.model;
     readHash();
-    if (state.interval !== before) {
+    if (state.interval + "|" + state.model !== before) {
       const years = pairYears();
       if (P.years.includes(years[1])) state.year = years[1];
       draw();
@@ -379,6 +431,8 @@
       const pair = pairYears().filter((y) => P.years.includes(y));
       if (pair.length) { state.year = state.year === pair[pair.length - 1] ? pair[0] : pair[pair.length - 1]; draw(); }
     } else if (k === "m") { state.shown = !state.shown; draw(); }
+    else if (V.length && k >= "1" && k <= String(Math.min(V.length, 9))) $("variants").children[Number(k) - 1].click();
+    else if (k === "a" && P.kinds.includes("agree")) { state.kind = "agree"; state.shown = true; draw(); }
     else if (k === "q") { state.quads = !state.quads; if (state.quads && !state.noting) quads.addTo(map); else map.removeLayer(quads); }
     else if (k === "arrowleft" || k === "arrowright") {
       const i = P.intervals.indexOf(state.interval) + (k === "arrowleft" ? -1 : 1);
@@ -388,6 +442,7 @@
 
   const pair = pairYears();
   state.year = P.years.includes(pair[1]) ? pair[1] : (P.years[P.years.length - 1] || null);
+  if (state.year === null && V.length) state.year = "usda";
   draw();
   listNotes();
   writeHash();

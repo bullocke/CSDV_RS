@@ -762,6 +762,37 @@ def check(
     type=click.Path(path_type=Path, exists=True, dir_okay=False),
     help="patches.gpkg of the block: adds a layer with one cause per patch.",
 )
+@click.option(
+    "--model",
+    "models",
+    multiple=True,
+    help="Training run of a checkpoint to compare. Repeatable: the page then "
+    "has a switch between the runs and a layer of their agreement. A run's "
+    "map is run_layers/<unit>/<tag>/models/RUN, or the default map of a unit "
+    "that is of that run.",
+)
+@click.option(
+    "--model-patches",
+    multiple=True,
+    metavar="RUN=PATH",
+    help="patches.gpkg of a run of --model. Repeatable.",
+)
+@click.option(
+    "--layers",
+    default=None,
+    help="Only these layers of a model, e.g. cause,patch (of prob, cause, patch).",
+)
+@click.option(
+    "--no-naip",
+    is_flag=True,
+    help="No image tiles: the model's layers over online imagery.",
+)
+@click.option(
+    "--naip-url",
+    default=None,
+    help="Address of another page of the block: its image tiles of --years "
+    "are drawn in place of tiles of this page.",
+)
 @click.option("--overwrite", is_flag=True, help="Cut layers again that exist.")
 @click.option(
     "--overwrite-model",
@@ -783,6 +814,11 @@ def webmap_cmd(
     budget_gb: float | None,
     tmp_dir: Path | None,
     patches: Path | None,
+    models: tuple[str, ...],
+    model_patches: tuple[str, ...],
+    layers: str | None,
+    no_naip: bool,
+    naip_url: str | None,
     overwrite: bool,
     overwrite_model: bool,
 ) -> None:
@@ -793,6 +829,15 @@ def webmap_cmd(
     from csdv_core.grid.blockmap import BlockmapConfig, build_blockmap
     from csdv_core.grid.units import grid_paths
 
+    pairs: list[tuple[str, Path]] = []
+    for item in model_patches:
+        run, _, path = item.partition("=")
+        if run not in models or not Path(path).is_file():
+            raise click.ClickException(
+                f"--model-patches {item}: give RUN=PATH with a run of --model "
+                "and a file that exists"
+            )
+        pairs.append((run, Path(path)))
     try:
         result = build_blockmap(
             BlockmapConfig(
@@ -810,6 +855,11 @@ def webmap_cmd(
                 budget_gb=budget_gb,
                 tmp_dir=tmp_dir,
                 patches=patches,
+                models=models,
+                model_patches=tuple(pairs),
+                layers=tuple(layers.split(",")) if layers else None,
+                naip=not no_naip,
+                naip_url=naip_url,
                 overwrite=overwrite,
                 overwrite_model=overwrite_model,
             )
