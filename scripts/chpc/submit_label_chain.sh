@@ -7,7 +7,7 @@
 # Usage:
 #   scripts/chpc/submit_label_chain.sh LABEL_DIR --stage S --cap DOLLARS
 #       [--build-stages LIST] [--after JOBID] [--no-polygons] [--no-build]
-#       [--throttle K] [--dry-run]
+#       [--remote-naip] [--throttle K] [--dry-run]
 #
 #   LABEL_DIR       Label run folder on CHPC (windows.csv, units.csv,
 #                   candidates/, and for a first stage no answers yet).
@@ -27,6 +27,13 @@
 #   --sheets ARGS   After the build, draw review sheets with these
 #                   `csdv label sheets` options (quoted, e.g. "--stage 1
 #                   --max-pairs 1").
+#   --remote-naip   The units have no NAIP mosaics on CHPC: they were made on
+#                   another machine and pushed with
+#                   scripts/chpc/push_local_label_run.sh. The windows are
+#                   rendered on a data transfer node from the image services
+#                   (scripts/slurm/run_label_render_remote.sbatch), and every
+#                   step reads the units from the export tree
+#                   (CSDV_LABEL_UNITS=exports). Use a small --throttle.
 #   --throttle K    Render tasks running at one time (default 20).
 #   --dry-run       Print the sbatch commands, submit nothing.
 #
@@ -47,10 +54,10 @@
 
 set -euo pipefail
 
-usage() { sed -n '2,44p' "$0"; }
+usage() { sed -n '2,53p' "$0"; }
 
 STAGE="" CAP="" BUILD_STAGES="" AFTER="" POLYGONS=1 BUILD=1 THROTTLE=20 DRY=0
-RENDER_ONLY=0 SHEETS=""
+RENDER_ONLY=0 SHEETS="" REMOTE=0
 POS=()
 while (($#)); do
     case "$1" in
@@ -61,6 +68,7 @@ while (($#)); do
         --no-polygons) POLYGONS=0; shift ;;
         --no-build) BUILD=0; shift ;;
         --render-only) RENDER_ONLY=1; shift ;;
+        --remote-naip) REMOTE=1; shift ;;
         --sheets) SHEETS="${2:?--sheets needs the options of csdv label sheets}"; shift 2 ;;
         --throttle) THROTTLE="${2:?--throttle needs a number}"; shift 2 ;;
         --dry-run) DRY=1; shift ;;
@@ -91,6 +99,17 @@ ARRAY="--array=1-${N}%${THROTTLE}"
 LOG_ARRAY="--output=$CSDV_LOG_DIR/%x-%A_%a.out"
 LOG="--output=$CSDV_LOG_DIR/%x-%j.out"
 KILL="--kill-on-invalid-dep=yes"
+# The render job and the options it is submitted with. The remote one names
+# its own partition (a data transfer node), so it takes no allocation.
+RENDER_JOB=("$SLURM/run_label_render.sbatch")
+# shellcheck disable=SC2206
+RENDER_OPTS=($CSDV_SBATCH_CPU)
+if ((REMOTE)); then
+    RENDER_JOB=("$SLURM/run_label_render_remote.sbatch")
+    RENDER_OPTS=()
+    # Slurm copies this shell's environment into every job of the chain.
+    export CSDV_LABEL_UNITS=exports
+fi
 
 # submit DEPENDENCY SBATCH_ARGS...: print the command, submit it unless this
 # is a dry run, and set JOB to the job ID (a placeholder in a dry run).
@@ -115,9 +134,8 @@ submit() {
 IDS=()
 echo "Label run $LABEL: $N units, stage $STAGE, cap \$${CAP:-none}, build stages $BUILD_STAGES"
 
-# shellcheck disable=SC2086
-submit "${AFTER:+afterok:$AFTER}" $CSDV_SBATCH_CPU $ARRAY "$LOG_ARRAY" \
-    "$SLURM/run_label_render.sbatch" "$LABEL" --stage "$STAGE"
+submit "${AFTER:+afterok:$AFTER}" ${RENDER_OPTS[@]+"${RENDER_OPTS[@]}"} $ARRAY "$LOG_ARRAY" \
+    "${RENDER_JOB[@]}" "$LABEL" --stage "$STAGE"
 RENDER=$JOB
 if ((RENDER_ONLY)); then
     echo
@@ -131,9 +149,8 @@ submit "afterany:$JOB,singleton" "$LOG" \
 LAST=$JOB
 
 if ((POLYGONS)); then
-    # shellcheck disable=SC2086
-    submit "afterok:$LAST" $CSDV_SBATCH_CPU $ARRAY "$LOG_ARRAY" \
-        "$SLURM/run_label_render.sbatch" "$LABEL" --kind polygon --stage "$STAGE"
+    submit "afterok:$LAST" ${RENDER_OPTS[@]+"${RENDER_OPTS[@]}"} $ARRAY "$LOG_ARRAY" \
+        "${RENDER_JOB[@]}" "$LABEL" --kind polygon --stage "$STAGE"
     submit "afterany:$JOB,singleton" "$LOG" \
         "$SLURM/run_label_verdict.sbatch" "$LABEL" --kind polygon --stage "$STAGE" --cap "$CAP"
     LAST=$JOB

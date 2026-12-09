@@ -1,0 +1,40 @@
+# The training jobs of the completed tornado boxes (ROADMAP.md, phase 4;
+# results/vlm_labeling/6_wind_fill/README.md on the laptop). The wind pilot
+# judged a sample of the candidates of its boxes, which left the storm's
+# image pair of most training boxes with wind as almost its only cause, and
+# wind_c_s0 then named harvest wind over a whole region. The label run
+# wind_fill judges the other candidates of those image pairs, and wind_quiet
+# adds forest chips of the same pairs without any candidate.
+#
+#   merged_fill  scale_test + round2_wind + stable_forest + wind_fill +
+#                wind_quiet (csdv pair merge-chips, run names scale_test,
+#                round2, stable_forest, wind_fill, wind_quiet). As
+#                merged_wind of config/pair/wind_pilot.csv with the tornado
+#                boxes completed.
+#
+# wind_d_s0, wind_d_s1  trained as wind_c_s0 was, on the completed boxes,
+#            with two seeds. wind_quiet gets 3% of the draws, which is the
+#            rate per sample that stable_forest has with its 15%.
+# reserved_norejsf_s1  a second seed of working model 1 (reserved_norejsf_s0
+#            of config/pair/round2.csv), on the labels it was trained on. The
+#            two seeds of one label set say how much of a difference between
+#            label sets is chance.
+# *_on_wind  each new model scored on the test chips of merged_wind, which
+#            are the chips wind_b_s0, wind_c_s0 and working_on_wind were
+#            scored on (the 20 reserved places of round 2 with corrected
+#            causes and the six reserved tornado boxes).
+# working_on_fill  working model 1 on the test chips of merged_fill. No new
+#            verdict lies in a reserved box, so these chips should equal
+#            those of merged_wind (scripts/chpc/wind_fill.sh build checks it).
+#
+# Submit with scripts/chpc/wind_fill.sh evaluate, pull with
+# scripts/chpc/pull_pair_defoliation.sh --table config/pair/wind_fill.csv.
+# About three hours of GPU for a score row, minutes for a rescore row.
+run,kind,labels,dates,unit,seed,model,batch,notes,train_args
+wind_d_s0,score,merged_fill,2,q4412328,0,,yes,Corrected causes and the completed tornado boxes,--hold-role test --run-draws stable_forest=0.15 --run-draws wind_quiet=0.03
+wind_d_s1,score,merged_fill,2,q4412328,1,,yes,The same with another seed,--hold-role test --run-draws stable_forest=0.15 --run-draws wind_quiet=0.03
+reserved_norejsf_s1,score,merged_r2_norej,2,q4412328,1,,yes,Second seed of working model 1,--hold-role test --run-draws stable_forest=0.15
+wind_d_s0_on_wind,rescore,merged_wind,2,q4412328,0,wind_d_s0,yes,wind_d_s0 on the test chips of the wind pilot,
+wind_d_s1_on_wind,rescore,merged_wind,2,q4412328,1,wind_d_s1,yes,wind_d_s1 on the test chips of the wind pilot,
+working_s1_on_wind,rescore,merged_wind,2,q4412328,1,reserved_norejsf_s1,yes,The second seed of working model 1 on the test chips of the wind pilot,
+working_on_fill,rescore,merged_fill,2,q4412328,0,reserved_norejsf_s0,yes,Working model 1 on the test chips of the completed boxes,

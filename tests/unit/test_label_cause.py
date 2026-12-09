@@ -48,6 +48,10 @@ def test_the_table_is_read_by_candidate(tmp_path: Path) -> None:
         ("cand_id,agent,agent_source\na-1,wind,x\na-1,fire,x\n", "twice"),
         ("cand_id,agent,agent_source\na-1,tornado,x\n", "unknown agent"),
         ("cand_id,agent,agent_source\na-1,wind,\n", "no agent_source"),
+        (
+            "cand_id,agent,agent_source,when_agent\na-1,,x,tornado\n",
+            "unknown when_agent",
+        ),
     ],
 )
 def test_a_faulty_table_is_refused(tmp_path: Path, text: str, message: str) -> None:
@@ -77,6 +81,26 @@ def test_cases_that_are_left_alone() -> None:
 def test_a_loss_can_be_left_without_a_cause() -> None:
     out = apply_cause_override(_routed(), CauseOverride(None, "reader"))
     assert out.agent is None and out.agent_source == "reader"
+
+
+def test_a_row_can_be_for_one_cause_of_the_verdicts(tmp_path: Path) -> None:
+    path = tmp_path / "cause_overrides.csv"
+    path.write_text(
+        "cand_id,agent,agent_source,salvage,agent_plain,when_agent\n"
+        "a-1,,off_track_500m,,,wind\n"
+        "a-2,wind,reader,,,\n"
+    )
+    table = read_cause_overrides(path)
+    assert table["a-1"] == CauseOverride(None, "off_track_500m", "wind")
+    assert table["a-2"] == CauseOverride("wind", "reader")
+    # Wind far from the track loses its cause. A harvest there keeps it.
+    wind = apply_cause_override(_routed(agent="wind"), table["a-1"])
+    assert wind.agent is None and wind.agent_source == "off_track_500m"
+    assert wind.first_loss == 1
+    harvest = _routed()
+    assert apply_cause_override(harvest, table["a-1"]) is harvest
+    unknown = _routed(agent=None)
+    assert apply_cause_override(unknown, table["a-1"]) is unknown
 
 
 def test_config_has_the_table_off_by_default() -> None:

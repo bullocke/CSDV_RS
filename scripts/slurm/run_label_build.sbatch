@@ -100,8 +100,15 @@ if [[ -f "$LABEL_DIR/config.yaml" ]]; then
     cat "$WORK/config.yaml"
 fi
 
-/usr/bin/time -v csdv label build --label-dir "$WORK" \
-    --runs-dir "$CSDV_RESULTS_ROOT/disturbance" --run-subdir "$RUN_TAG" --run-tag "$RUN_TAG" \
+# Units made on another machine are read from the export tree
+# (CSDV_LABEL_UNITS=exports, scripts/chpc/push_local_label_run.sh).
+if [[ "${CSDV_LABEL_UNITS:-results}" == "exports" ]]; then
+    RUNS=(--export-dir "$CSDV_EXPORT_DIR" --run-tag "$RUN_TAG")
+else
+    RUNS=(--runs-dir "$CSDV_RESULTS_ROOT/disturbance" --run-subdir "$RUN_TAG" --run-tag "$RUN_TAG")
+fi
+
+/usr/bin/time -v csdv label build --label-dir "$WORK" "${RUNS[@]}" \
     ${CONFIG[@]+"${CONFIG[@]}"} ${ARGS[@]+"${ARGS[@]}"}
 
 du -sh "$WORK/chips" "$WORK/labels"
