@@ -73,7 +73,11 @@ while (($#)); do
 done
 [[ "$STEP" == "-h" || "$STEP" == "--help" ]] && { sed -n '2,/^$/p' "$0" | sed '$d'; exit 0; }
 
-: "${CSDV_REPO:?source scripts/chpc/env.sh first}"
+if [[ -z "${CSDV_REPO:-}" ]]; then
+    echo "ERROR: this script runs on CHPC, in a shell where scripts/chpc/env.sh was" \
+        "sourced. On the laptop there is nothing to submit." >&2
+    exit 1
+fi
 : "${CSDV_SBATCH_CPU:?CSDV_SBATCH_CPU is not set in scripts/chpc/env.sh}"
 cd "$CSDV_REPO"
 mkdir -p "$CSDV_LOG_DIR"
@@ -270,9 +274,12 @@ PY
                 "$SLURM/run_label_build.sbatch" "$QUIET" --stage 1)"
             echo "build of wind_quiet: job $JOB"
         fi
+        # sbatch --wrap runs its line under sh, where the activation of the
+        # environment trips over a bash-only completion file (a syntax error
+        # in the log that changes nothing). bash -c avoids it.
         CHECK="$(submit "$BUILD" "${CPU[@]}" --job-name=csdv_fill_test_chips --time=00:30:00 \
             --mem=4G --output="$CSDV_LOG_DIR/%x-%j.out" \
-            --wrap "source '$CSDV_REPO/scripts/chpc/env.sh' && activate_csdv && python '$CSDV_REPO/scripts/chpc/compare_label_chips.py' --a '$FILL' --b '$PILOT' --role test")"
+            --wrap "bash -c \"source '$CSDV_REPO/scripts/chpc/env.sh' && activate_csdv && python '$CSDV_REPO/scripts/chpc/compare_label_chips.py' --a '$FILL' --b '$PILOT' --role test\"")"
         echo "chips of the reserved boxes against wind_pilot: job $CHECK"
         echo "  tail -n 9 $CSDV_LOG_DIR/csdv_fill_test_chips-$CHECK.out"
         echo
