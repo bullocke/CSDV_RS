@@ -61,5 +61,11 @@ SRC="$CSDV_CHPC_HOST:$CSDV_CHPC_EXPORTS/pairmodel/"
 DEST="$LOCAL/pairmodel/"
 mkdir -p "$DEST"
 echo "$count runs of $TABLE: $SRC -> $DEST"
-rsync -avh --partial --info=stats1,progress2 ${DRY[@]+"${DRY[@]}"} \
-    "${INCLUDE[@]}" --exclude='*' "$SRC" "$DEST"
+# The connection of scripts/chpc/region_pull.sh, when it is open: no second
+# login. Otherwise this opens it, and it stays open for CSDV_SSH_PERSIST.
+mkdir -p "$HOME/.ssh"
+SSH_OPTS=(-o ControlMaster=auto -o "ControlPath=$HOME/.ssh/csdv-%C"
+    -o "ControlPersist=${CSDV_SSH_PERSIST:-8h}"
+    -o ServerAliveInterval=30 -o ServerAliveCountMax=6)
+rsync -avh --partial --info=stats1,progress2 -e "ssh ${SSH_OPTS[*]}" \
+    ${DRY[@]+"${DRY[@]}"} "${INCLUDE[@]}" --exclude='*' "$SRC" "$DEST"

@@ -21,7 +21,8 @@
 #       This changes the default map of a block. To try other models, use
 #       `variant`, which keeps the default.
 #   scripts/chpc/region.sh variant NAME... --checkpoint RUN [--checkpoint RUN2 ...]
-#                                  [--page FOLDER] [--no-patches] [--dry-run]
+#                                  [--page FOLDER] [--no-patches] [--after JOBS]
+#                                  [--dry-run]
 #       Map the finished quads with other pair models, beside the default
 #       map: one array, a task per quad, which takes the checkpoints one
 #       after the other (scripts/slurm/run_grid_variant.sbatch). The map of
@@ -29,7 +30,10 @@
 #       (run_layers/<unit>/default/models/RUN). The default map, the page
 #       and the patch layer of the block stay as they are. A quad that RUN
 #       has mapped already is skipped, so the command is given again for
-#       what is left. When the array has ended, one job per RUN writes the
+#       what is left. --after JOB[:JOB...] names the jobs that still
+#       train the models: the array starts when all of them have ended well
+#       and is cancelled when one has not (scripts/chpc/seeds.sh uses it).
+#       When the array has ended, one job per RUN writes the
 #       patch layer of that model to $CSDV_EXPORT_DIR/blocks/FOLDER__RUN
 #       (FOLDER: the first NAME when --page is not given), unless
 #       --no-patches. At most CSDV_REGION_VARIANT_TASKS tasks run at once
@@ -236,7 +240,9 @@ MSG
         CKPTS=() WANTS=()
         for arg in "${CKPT_ARGS[@]}"; do
             path="$(ckpt_path "$arg")"
-            [[ -f "$path" ]] || { echo "ERROR: no checkpoint at $path" >&2; exit 1; }
+            # With --after the checkpoint may still be in training.
+            [[ -f "$path" || -n "$AFTER" ]] ||
+                { echo "ERROR: no checkpoint at $path" >&2; exit 1; }
             CKPTS+=("$path")
             WANTS+=("$(basename "$(dirname "$path")")")
         done
@@ -281,6 +287,7 @@ MSG
             { echo unit; printf '%s\n' "${READY[@]}"; } >"$ROWS"
             # shellcheck disable=SC2086
             JOB="$(sbatch --parsable $CSDV_SBATCH_CPU --job-name="csdv_variant_$PAGE" \
+                ${AFTER:+--dependency="afterok:$AFTER" --kill-on-invalid-dep=yes} \
                 --array="1-${#READY[@]}%${CSDV_REGION_VARIANT_TASKS:-20}" \
                 --output="$CSDV_LOG_DIR/%x-%A_%a.out" \
                 scripts/slurm/run_grid_variant.sbatch "$ROWS" default "${CKPTS[@]}")"

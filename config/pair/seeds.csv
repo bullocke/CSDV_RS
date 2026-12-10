@@ -1,0 +1,23 @@
+# The seed test (ROADMAP.md, phase 4). The same labels and settings, trained
+# again with other random numbers (the first weights and the order in which
+# the chips are drawn). It asks how far the cause of a regional map moves
+# when nothing but the seed changes, which is the yardstick for every
+# difference between label sets: wind_b_s0 and wind_c_s0 differ by 27 tornado
+# boxes and by 600 ha against 72,000 ha of wind in Indiana.
+#
+# reserved_norejsf_s1, _s2  working model 1 (reserved_norejsf_s0 of
+#            config/pair/round2.csv) with seeds 1 and 2. Three seeds in all.
+# wind_c_s1  wind_c_s0 of config/pair/wind_pilot.csv with seed 1: whether the
+#            model that names wind everywhere in Indiana does so again.
+# working_s1_on_wind, working_s2_on_wind  the new seeds of working model 1 on
+#            the test chips of merged_wind, which are the chips wind_b_s0,
+#            wind_c_s0, wind_c_s1 and working_on_wind are scored on.
+#
+# Submit and map Indiana with scripts/chpc/seeds.sh, pull with
+# scripts/chpc/seeds_pull.sh. Three to five hours of GPU for a score row.
+run,kind,labels,dates,unit,seed,model,batch,notes,train_args
+reserved_norejsf_s1,score,merged_r2_norej,2,q4412328,1,,yes,Working model 1 with seed 1,--hold-role test --run-draws stable_forest=0.15
+reserved_norejsf_s2,score,merged_r2_norej,2,q4412328,2,,yes,Working model 1 with seed 2,--hold-role test --run-draws stable_forest=0.15
+wind_c_s1,score,merged_wind,2,q4412328,1,,yes,wind_c_s0 with seed 1,--hold-role test --run-draws stable_forest=0.15
+working_s1_on_wind,rescore,merged_wind,2,q4412328,1,reserved_norejsf_s1,yes,Seed 1 of working model 1 on the test chips of the wind pilot,
+working_s2_on_wind,rescore,merged_wind,2,q4412328,2,reserved_norejsf_s2,yes,Seed 2 of working model 1 on the test chips of the wind pilot,

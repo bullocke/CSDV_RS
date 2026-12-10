@@ -50,8 +50,9 @@
 #           with the new models need no copy:
 #             scripts/chpc/region.sh variant indiana_block indiana_ring \
 #                 indiana_south indiana_centre --page indiana \
-#                 --checkpoint wind_d_s0 --checkpoint wind_d_s1 \
-#                 --checkpoint reserved_norejsf_s1
+#                 --checkpoint wind_d_s0 --checkpoint wind_d_s1
+#           The seeds of working model 1 are a test of their own:
+#           scripts/chpc/seeds.sh.
 
 set -euo pipefail
 

@@ -28,9 +28,9 @@
 # Submit with scripts/chpc/wind_pilot.sh evaluate, pull with
 # scripts/chpc/pull_pair_defoliation.sh --table config/pair/wind_pilot.csv.
 # About five hours of GPU for a score row, minutes for the rescore row.
+# wind_c_s1 is a row of config/pair/seeds.csv (the seed test of 2026-12-10).
 run,kind,labels,dates,unit,seed,model,batch,notes,train_args
 wind_b_s0,score,merged_wind,2,q4412328,0,,yes,Corrected causes of the old wind places and no tornado box,--hold-role test --run-draws stable_forest=0.15 --exclude-runs wind_pilot
 wind_c_s0,score,merged_wind,2,q4412328,0,,yes,Corrected causes and the tornado boxes,--hold-role test --run-draws stable_forest=0.15
 working_on_wind,rescore,merged_wind,2,q4412328,0,reserved_norejsf_s0,yes,Working model 1 on the corrected test labels and the reserved tornado boxes,
 wind_b_s1,score,merged_wind,2,q4412328,1,,optional,Second seed of the corrected causes alone,--hold-role test --run-draws stable_forest=0.15 --exclude-runs wind_pilot
-wind_c_s1,score,merged_wind,2,q4412328,1,,optional,Second seed with the tornado boxes,--hold-role test --run-draws stable_forest=0.15
