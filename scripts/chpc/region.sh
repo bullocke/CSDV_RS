@@ -63,6 +63,10 @@
 #       (model.prev.<job> of its run) and writes to FOLDER_previous: two
 #       models on the same ground. --variant RUN takes the map that
 #       `variant` made with RUN and writes to FOLDER__RUN.
+#   scripts/chpc/region.sh recovery run|status FOLDER [...]
+#       The recovery records of a block's patches (height, cover, crowns
+#       and biomass per image year, tables and a page). The same command
+#       as scripts/chpc/recovery.sh, which describes it.
 #   scripts/chpc/region.sh status NAME...
 #       Quads that are not exported yet, your jobs, the disk use and the
 #       years of every quad, the model of its default map, and the other
@@ -91,6 +95,11 @@
 # A quad that stops is named by `status`, with the log to read.
 
 set -euo pipefail
+
+if [[ "${1:-}" == recovery ]]; then
+    shift
+    exec "$(dirname "${BASH_SOURCE[0]}")/recovery.sh" "$@"
+fi
 
 STEP="${1:-}"
 [[ -n "$STEP" ]] && shift

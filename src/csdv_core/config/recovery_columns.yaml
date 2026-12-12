@@ -91,7 +91,7 @@ tables:
       - {name: ref_height_p90, type: float32, unit: m, group: quality, form: "", definition: "90th percentile of the height of the reference forest in this year."}
       - {name: ref_cover_ratio, type: float32, unit: ratio, group: quality, form: "", definition: "ref_cover over its median across the image years of the patch."}
       - {name: ref_height_ratio, type: float32, unit: ratio, group: quality, form: "", definition: "ref_chm_mean over its median across the image years of the patch."}
-      - {name: chm_flag, type: string, unit: "", group: quality, form: "", definition: "Quality of the height model at the patch in this year: ok, low (ref_cover_ratio under 0.7 or ref_height_ratio under 0.5, a failed flight), no_reference (under 1,000 reference pixels) or few_years (under three image years, so there is no median to compare with). The smaller shifts in level between flights are in the two ratio columns."}
+      - {name: chm_flag, type: string, unit: "", group: quality, form: "", definition: "Quality of the height model at the patch in this year: ok, partial (heights on under 0.9 of the patch, see valid_share), low (ref_cover_ratio under 0.7 or ref_height_ratio under 0.5, a failed flight), no_reference (under 1,000 reference pixels) or few_years (under three image years, so there is no median to compare with). The smaller shifts in level between flights are in the two ratio columns."}
 
       - {name: rel_height, type: float32, unit: ratio, group: recovery, form: "", definition: "chm_mean of the patch over ref_chm_mean of the same year: the patch's height as a share of the unchanged forest beside it. Free of the shift in level between flights."}
       - {name: rel_cover, type: float32, unit: ratio, group: recovery, form: "", definition: "crown_fraction of the patch over ref_cover of the same year."}
@@ -181,7 +181,7 @@ tables:
       - {name: prior_share, type: float32, unit: fraction, group: repeat, form: "", definition: "Share of the patch's area that a patch of an earlier interval covers."}
 
       - {name: n_years, type: int32, unit: count, group: record, form: "", definition: "Image years with a row in patch_years."}
-      - {name: n_years_low, type: int32, unit: count, group: record, form: "", definition: "Of those, the years flagged low."}
+      - {name: n_years_low, type: int32, unit: count, group: record, form: "", definition: "Of those, the years flagged low. Years flagged low or partial are not used as before, after or latest."}
       - {name: pre_year, type: int32, unit: year, group: record, form: "Pre-Disturbance: date", definition: "Before year: the latest image year up to the year of date_a that is not flagged low."}
       - {name: post_year, type: int32, unit: year, group: record, form: "Post-Disturbance: post_date", definition: "After year: the earliest image year from the year of date_b that is not flagged low."}
       - {name: last_year, type: int32, unit: year, group: record, form: "", definition: "Latest image year that is not flagged low."}

@@ -265,6 +265,25 @@ def test_every_column_is_defined() -> None:
     assert set(frame["table"]) == set(schema.TABLES)
 
 
+def test_year_with_heights_on_part_of_the_patch_is_not_used(store) -> None:
+    folder, grid, _ = store
+    # 2016 loses its heights on the west 40 m of patch A (a flight's edge).
+    r0, c0, r1, c1 = box_window(
+        grid, box(X0 + 120, Y0 + 120, X0 + 160, Y0 + 180).bounds
+    )
+    with rasterio.open(year_path(folder, UNIT, 2016), "r+") as dst:
+        arr = dst.read(1)
+        arr[r0:r1, c0:c1] = NODATA
+        dst.write(arr, 1)
+    years, patches, _ = _records(store, only=["a"])
+    row = years[years["year"] == 2016].iloc[0]
+    assert row["chm_flag"] == "partial"
+    assert row["valid_share"] == pytest.approx(1 / 3, abs=0.02)
+    # The first image after the loss is 2016, but it is partial and 2018 is a
+    # failed flight, so the after year is 2020.
+    assert patches.iloc[0]["post_year"] == 2020
+
+
 def _run_folder(store, tmp_path: Path) -> tuple[Path, gpd.GeoDataFrame]:
     """A run folder of the synthetic unit, and its patch layer in EPSG:5070."""
     raw_years, raw_patches, _ = _records(store)
@@ -397,3 +416,148 @@ def test_recovery_commands_are_attached() -> None:
         assert name in result.output
     listed = CliRunner().invoke(main, ["recovery", "columns", "--table", "runs"])
     assert "runs.run_id" in listed.output
+
+
+def _block(store, tmp_path: Path, monkeypatch):
+    """A block of two units on the synthetic store, crowns left out."""
+    from csdv_core.recovery import crowns as crowns_module
+    from csdv_core.recovery.run import BlockSpec
+
+    folder, grid, _ = store
+    for year in YEARS:
+        pd.DataFrame(
+            {
+                "col": [c for c, _ in grid.cells],
+                "row": [r for _, r in grid.cells],
+                "item_id": f"tile_{year}",
+                "date": f"{year}-07-01",
+                "source_gsd": 0.6,
+                "model": "m.pt",
+                "n_valid": CELL_PX * CELL_PX,
+                "n_sources": 1,
+            }
+        ).to_csv(year_path(folder, UNIT, year).with_suffix(".cells.csv"), index=False)
+    layer = _patches().to_crs(5070)
+    # A patch of a neighbouring unit, 30 m east of patch A, in a later interval.
+    other = gpd.GeoDataFrame(
+        {
+            "patch_id": ["n"],
+            "date_a": ["2018-07-01"],
+            "date_b": ["2020-07-01"],
+            "interval": ["2018_2020"],
+            "area_ha": [0.09],
+        },
+        geometry=[box(X0 + 210, Y0 + 120, X0 + 240, Y0 + 150)],
+        crs=f"EPSG:{EPSG}",
+    ).to_crs(5070)
+    layer = pd.concat([layer, other], ignore_index=True)
+    layer["unit"] = [UNIT, UNIT, "q3908663"]
+    layer["cause"] = "harvest"
+    layer["cause_share"] = 1.0
+    layer["mean_percent"] = 80.0
+    layer["change_class"] = "clear"
+    layer["model"] = "m"
+    layer["threshold"] = 90
+    layer["grow"] = 50
+    path = tmp_path / "blocks" / "blk" / "patches.gpkg"
+    path.parent.mkdir(parents=True)
+    layer.to_file(path, driver="GPKG")
+    monkeypatch.setattr(
+        crowns_module, "year_crowns", lambda *a, **k: crowns_module._empty()
+    )
+    return BlockSpec(
+        layer_path=path,
+        block="blk",
+        store=folder,
+        runs_root=tmp_path / "runs",
+        biome="Temperate Broadleaf & Mixed Forests",
+    )
+
+
+def test_unit_reads_the_patches_of_its_neighbours(store, tmp_path, monkeypatch) -> None:
+    from csdv_core.recovery.run import layer_units, unit_frames
+
+    spec = _block(store, tmp_path, monkeypatch)
+    units = layer_units(spec.layer_path)
+    assert units["unit"].tolist() == [UNIT, "q3908663"]
+    assert units["patches"].tolist() == [2, 1]
+    own, near = unit_frames(spec.layer_path, UNIT)
+    assert own["patch_id"].tolist() == ["a", "b"]
+    assert near["patch_id"].tolist() == ["a", "b", "n"]
+    with pytest.raises(ValueError):
+        unit_frames(spec.layer_path, "q0000001")
+
+
+def test_block_run_computes_a_unit_once_and_collects(
+    store, tmp_path, monkeypatch
+) -> None:
+    from csdv_core.recovery.release import build_release
+    from csdv_core.recovery.run import (
+        collect_step,
+        compute_step,
+        pending_units,
+        run_id_of,
+    )
+
+    spec = _block(store, tmp_path, monkeypatch)
+    run_id = run_id_of(spec)
+    assert run_id.startswith("blk__m__")
+    with pytest.raises(RuntimeError, match="fetch it first"):
+        compute_step(spec, UNIT)
+    with pytest.raises(RuntimeError, match="changed since"):
+        compute_step(spec, UNIT, expect_run_id="blk__m__00000000")
+    status = compute_step(spec, UNIT, expect_run_id=run_id, need_fetch_record=False)
+    record = json.loads(status.read_text())
+    assert (record["patches"], record["patch_years"]) == (2, 10)
+    assert record["near_patches"] == 1
+    written = status.stat().st_mtime_ns
+    assert compute_step(spec, UNIT, need_fetch_record=False) == status
+    assert status.stat().st_mtime_ns == written
+
+    state = pending_units(spec, run_id).set_index("unit")
+    assert state.loc[UNIT, "done"] and not state.loc["q3908663", "done"]
+    got = collect_step(spec, run_id, note="A test.")
+    assert got.units_done == [UNIT] and got.units_missing == ["q3908663"]
+    runs = pd.read_parquet(got.run_dir / "runs.parquet")
+    assert runs["n_patches"].iloc[0] == 2
+    assert "1 of 2 units are not in the run" in runs["note"].iloc[0]
+    assert (got.run_dir / "cost.csv").exists()
+    first = build_release([got.run_dir], tmp_path / "rel", "t", overwrite=True)
+    again = build_release([got.run_dir], tmp_path / "rel", "t", overwrite=True)
+    assert first.n_patches == again.n_patches == 2
+
+
+def test_fetch_record_is_written_only_when_every_year_is_read(
+    store, tmp_path, monkeypatch
+) -> None:
+    from csdv_core.download import naip_chm
+    from csdv_core.recovery import fetch as fetch_module
+    from csdv_core.recovery.run import fetch_step
+
+    spec = _block(store, tmp_path, monkeypatch)
+    spec = type(spec)(spec.layer_path, spec.block, tmp_path / "heights", spec.runs_root)
+    monkeypatch.setattr(naip_chm, "search_chm_items", lambda box, years=None: [])
+    monkeypatch.setattr(
+        naip_chm, "items_by_year", lambda items: {2016: ["t"], 2018: ["t"]}
+    )
+    broken = {2018}
+    agents = []
+
+    def fake_year(items, grid, year, store, **kwargs):
+        agents.append(kwargs["user_agent"])
+        if year in broken:
+            raise OSError("no answer")
+        return fetch_module.YearFetch(year, Path("x"), 4, 4, 1.0, 1000)
+
+    monkeypatch.setattr(fetch_module, "fetch_year", fake_year)
+    record = tmp_path / "heights" / UNIT / "fetch.json"
+    with pytest.raises(RuntimeError, match="2018"):
+        fetch_step(spec, UNIT, contact="someone@example.org")
+    assert not record.exists()
+    assert agents[0].endswith("contact someone@example.org")
+    broken.clear()
+    done = fetch_step(spec, UNIT)
+    assert done["years"] == [2016, 2018] and record.exists()
+    agents.clear()
+    assert fetch_step(spec, UNIT)["years"] == [2016, 2018]
+    assert not agents

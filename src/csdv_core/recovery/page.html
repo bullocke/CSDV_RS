@@ -199,9 +199,9 @@
     years.forEach(y => { s += `<text x="${X(y)}" y="${H - 7}" text-anchor="middle">${"'" + String(y).slice(2)}</text>`; });
     s += `<polyline class="line" points="${pts.map(p => X(p.y) + "," + Y(p.v)).join(" ")}"/>`;
     pts.forEach(p => {
-      const low = p.flag === "low";
+      const low = p.flag === "low" || p.flag === "partial";
       s += `<circle class="dot${low ? " flag" : ""}" cx="${X(p.y)}" cy="${Y(p.v)}" r="4.5">` +
-        `<title>${p.y}: ${p.v.toFixed(opts.tip == null ? opts.digits : opts.tip)} ${opts.unit}${low ? " (height model flagged low)" : ""}</title></circle>`;
+        `<title>${p.y}: ${p.v.toFixed(opts.tip == null ? opts.digits : opts.tip)} ${opts.unit}${low ? " (flagged " + p.flag + ")" : ""}</title></circle>`;
     });
     return s + "</svg>";
   }
@@ -238,7 +238,7 @@
     h += `<tr><td>Years from the after image to the latest</td><td>${num(p.years_since_dist_last, 0)}</td></tr>`;
     h += `</tbody></table>`;
     if (p.repeat_share > 0) h += `<div class="note">A later loss covers ${num(100 * p.repeat_share, 0)}% of this patch (after ${esc(p.repeat_date_a)}). From then on the record mixes two losses.</div>`;
-    if (p.n_years_low > 0) h += `<div class="note">The height model is flagged low in ${p.n_years_low} of ${p.n_years} years (open circles). Those years are not used as before, after or latest.</div>`;
+    if (p.n_years_low > 0) h += `<div class="note">The height model is flagged low in ${p.n_years_low} of ${p.n_years} years. Years flagged low or partial (open circles) are not used as before, after or latest.</div>`;
     const loss = [Number(String(p.date_a).slice(0, 4)), Number(String(p.date_b).slice(0, 4))];
     h += `<h3>Height as a share of unchanged forest beside the patch</h3>`;
     h += chart(s, "rel_height", { label: "Relative height by year", max: 1.4, ref: 1, digits: 1, tip: 2, unit: "of the forest beside", loss: loss });
@@ -248,7 +248,7 @@
     h += `<h3>Every image year</h3><table><thead><tr><th>Year</th><th>Height</th><th>Relative</th><th>Cover</th><th>Biomass</th><th>Crowns</th></tr></thead><tbody>`;
     s.year.forEach((y, i) => {
       const inLoss = s.role[i] === "pre" || s.role[i] === "post";
-      h += `<tr class="${inLoss ? "loss" : ""}"><td>${y} ${esc(s.role[i])}${s.chm_flag[i] === "low" ? " (low)" : ""}</td><td>${num(s.chm_mean[i])}</td><td>${num(s.rel_height[i], 2)}</td><td>${num(s.crown_fraction[i], 2)}</td><td>${num(s.agb_mg_ha[i], 0)}</td><td>${s.crown_count[i] == null ? "" : s.crown_count[i]}</td></tr>`;
+      h += `<tr class="${inLoss ? "loss" : ""}"><td>${y} ${esc(s.role[i])}${s.chm_flag[i] === "low" || s.chm_flag[i] === "partial" ? " (" + s.chm_flag[i] + ")" : ""}</td><td>${num(s.chm_mean[i])}</td><td>${num(s.rel_height[i], 2)}</td><td>${num(s.crown_fraction[i], 2)}</td><td>${num(s.agb_mg_ha[i], 0)}</td><td>${s.crown_count[i] == null ? "" : s.crown_count[i]}</td></tr>`;
     });
     h += `</tbody></table>`;
     h += `<p class="sub">Biomass is raw crown biomass without a scaling factor and is provisional. Run ${esc(p.run_id)}.</p>`;

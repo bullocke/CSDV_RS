@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import json
 import logging
+import shutil
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -79,9 +80,13 @@ def read_run(run_dir: Path | str) -> tuple[Any, Any, Any, list[str]]:
     runs_path = run_dir / "runs.parquet"
     if not runs_path.exists():
         raise FileNotFoundError(f"No runs.parquet in {run_dir}")
-    units = sorted(p.stem for p in (run_dir / "status").glob("*.json"))
+    units = sorted(
+        p.stem
+        for p in (run_dir / "status").glob("*.json")
+        if json.loads(p.read_text()).get("patches")
+    )
     if not units:
-        raise FileNotFoundError(f"No finished unit in {run_dir}")
+        raise FileNotFoundError(f"No finished unit with patches in {run_dir}")
     patches = pd.concat(
         [gpd.read_parquet(run_dir / "patches" / f"{u}.parquet") for u in units],
         ignore_index=True,
@@ -233,6 +238,7 @@ def build_release(
     *,
     base_url: str | None = None,
     note: str = "",
+    overwrite: bool = False,
 ) -> ReleaseResult:
     """Collect runs into a release folder.
 
@@ -243,12 +249,14 @@ def build_release(
         base_url: Web address the release will be read from. It goes into the
             example queries. Default: relative paths.
         note: A paragraph for the README.
+        overwrite: Replace a release that exists. Only for test releases: a
+            release that someone reads is never edited.
 
     Returns:
         What was written.
 
     Raises:
-        FileExistsError: If the release exists. A release is never edited.
+        FileExistsError: If the release exists and ``overwrite`` is False.
         ValueError: If two runs hold the same patch of the same layer.
     """
     import geopandas as gpd
@@ -257,7 +265,7 @@ def build_release(
     import pyarrow.parquet as pq
 
     out = Path(out_root) / name
-    if out.exists():
+    if out.exists() and not overwrite:
         raise FileExistsError(f"Release {out} exists. Give a new name.")
     all_patches, all_years, all_runs, all_units = [], [], [], []
     for run_dir in run_dirs:
@@ -313,6 +321,8 @@ def build_release(
         p.name: p.stat().st_size for p in sorted(part.iterdir()) if p.is_file()
     }
     (part / "release.json").write_text(json.dumps(result, indent=2) + "\n")
+    if out.exists():
+        shutil.rmtree(out)
     part.replace(out)
     total = sum(p.stat().st_size for p in out.iterdir() if p.is_file())
     logger.info(

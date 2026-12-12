@@ -72,6 +72,9 @@ class MetricSettings:
             height models show between flights (0.8 to 1.1 of the median on
             the first quad), which the ratio columns carry.
         min_flag_years: Years with a reference that a median needs.
+        min_valid_share: A year is flagged partial when heights cover less
+            than this share of the patch (the edge of a flight, a hole in
+            the height model). Its means describe a part of the patch only.
         min_gap_px: Smallest new gap that is counted, in pixels (25 is 9 m2).
         slope_within_m: Distance to residual canopy within which the slope of
             gap height against distance is fitted.
@@ -91,6 +94,7 @@ class MetricSettings:
     low_cover_ratio: float = 0.7
     low_height_ratio: float = 0.5
     min_flag_years: int = 3
+    min_valid_share: float = 0.9
     min_gap_px: int = 25
     slope_within_m: float = 10.0
     min_slope_px: int = 50
@@ -101,6 +105,10 @@ class MetricSettings:
     def as_dict(self) -> dict[str, Any]:
         """The settings as a plain dictionary."""
         return asdict(self)
+
+
+#: Flags of a year that is not used as before, after or latest.
+UNUSABLE = ("low", "partial")
 
 
 def _nan() -> float:
@@ -367,10 +375,13 @@ def _patch_records(
             }
     del ring_values
     _flags(years, ref, s)
+    for year in years:
+        if n_valid[year] < s.min_valid_share * n_all:
+            ref[year]["chm_flag"] = "partial"
 
     year_a = int(str(patch.date_a)[:4])
     year_b = int(str(patch.date_b)[:4])
-    usable = [y for y in years if ref[y]["chm_flag"] != "low"]
+    usable = [y for y in years if ref[y]["chm_flag"] not in UNUSABLE]
     before = [y for y in usable if y <= year_a]
     after = [y for y in usable if y >= year_b]
     pre_year = max(before) if before else None

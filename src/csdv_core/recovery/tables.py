@@ -236,7 +236,8 @@ def patch_years_table(
 
     same = frame["patch_id"] == frame["patch_id"].shift()
     years_between = (image - image.shift()).dt.days / 365.25
-    clean = (frame["chm_flag"] != "low") & (frame["chm_flag"].shift() != "low")
+    unusable = frame["chm_flag"].isin(["low", "partial"])
+    clean = ~unusable & ~unusable.shift(fill_value=False)
     rate = (frame["chm_p90"] - frame["chm_p90"].shift()) / years_between.where(
         years_between > 0
     )

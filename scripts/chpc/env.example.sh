@@ -68,6 +68,13 @@ export CSDV_KEYS_FILE="$HOME/.csdv_keys"
 # the quota of the home directory.
 # export CSDV_PUBLIC_HTML="$HOME/public_html"
 
+# Optional, for the recovery records (scripts/chpc/recovery.sh): the web
+# address of that folder, written into the example queries of a release,
+# and an address the operators of the height-model archive can write to,
+# sent with every read. Both stay out of the repository.
+# export CSDV_PUBLIC_URL="https://home.chpc.utah.edu/~<uNID>"
+# export CSDV_RECOVERY_CONTACT="<address>"
+
 export CSDV_ENV=csdv-gpu
 export CSDV_DATA_ROOT="$CSDV_STORE/data"
 export CSDV_RESULTS_ROOT="$CSDV_STORE/results"
