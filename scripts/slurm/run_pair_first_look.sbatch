@@ -59,6 +59,16 @@
 #                        not train on the unit.
 #   CSDV_PAIR_TRAIN_ARGS Further options for `csdv pair train`, for example
 #                        "--dates 3 --seed 1".
+#   CSDV_PAIR_KEEP       "best" (default) leaves best.pt as training wrote it:
+#                        the epoch with the best validation score. "last"
+#                        puts the state of the last epoch there after
+#                        training, so that the score, the map and every later
+#                        step use the model at the end of the schedule. The
+#                        epoch with the best score stays as best_val.pt, and
+#                        kept.json names both epochs. The job fails when the
+#                        last epoch is not the last of the schedule, so pass
+#                        "--patience N" with N the number of epochs
+#                        (config/pair/full_length.csv).
 #   CSDV_PAIR_PREDICT_ARGS  Further options for `csdv pair predict`, for
 #                        example "--skip-pairs".
 #   CSDV_LABEL_RUN_TAG   Run tag of the disturbance runs. Default "default".
@@ -182,6 +192,41 @@ if [[ " $STAGES " == *" train "* ]]; then
         ${CACHE_ARGS[@]+"${CACHE_ARGS[@]}"} \
         ${SIZE[@]+"${SIZE[@]}"} ${TRAIN_ARGS[@]+"${TRAIN_ARGS[@]}"}
     [[ "$CACHE" != "none" ]] && du -sh "$CACHE"
+    if [[ "${CSDV_PAIR_KEEP:-best}" == "last" ]]; then
+        python - "$RUN_DIR" <<'PY'
+import json
+import sys
+from pathlib import Path
+
+import torch
+
+run = Path(sys.argv[1])
+last = torch.load(run / "last.pt", map_location="cpu", weights_only=False)
+planned = int(last["config"]["epochs"])
+if int(last["epoch"]) != planned:
+    sys.exit(
+        f"ERROR: training ended at epoch {last['epoch']} of {planned}. "
+        "CSDV_PAIR_KEEP=last needs the whole schedule: pass --patience "
+        f"{planned} in the train arguments."
+    )
+for key in ("optimiser", "scheduler", "scaler"):
+    last.pop(key, None)
+best = run / "best.pt"
+if best.is_file():
+    kept = torch.load(best, map_location="cpu", weights_only=False)
+    if int(kept["epoch"]) != int(last["epoch"]):
+        best.replace(run / "best_val.pt")
+torch.save(last, run / "best.pt.tmp")
+(run / "best.pt.tmp").replace(best)
+note = {
+    "kept": "last",
+    "epoch": int(last["epoch"]),
+    "best_val_epoch": int(last["best_epoch"]),
+}
+(run / "kept.json").write_text(json.dumps(note), encoding="utf-8")
+print(f"best.pt holds epoch {note['epoch']}, best validation epoch {note['best_val_epoch']}")
+PY
+    fi
     export_results
 fi
 
