@@ -68,6 +68,7 @@ __all__ = [
     "download_chm_year",
     "download_chm_years",
     "items_by_year",
+    "paste_window",
     "read_chm_window",
     "search_chm_items",
     "utm_epsg",
@@ -87,6 +88,8 @@ class ChmItem:
         epsg: EPSG code of the raster, None when the item does not say.
         model: Checkpoint that made it.
         source_gsd: Pixel size of the NAIP it was made from, metres.
+        bbox: ``(west, south, east, north)`` of the tile in degrees, None when
+            the item does not say.
     """
 
     item_id: str
@@ -96,6 +99,7 @@ class ChmItem:
     epsg: int | None = None
     model: str = ""
     source_gsd: float | None = None
+    bbox: Bounds | None = None
 
 
 def utm_epsg(lon: float) -> int:
@@ -133,6 +137,7 @@ def _item(feature: dict[str, Any]) -> ChmItem | None:
         return None
     code = str(props.get("proj:code") or "")
     gsd = props.get("chm:source_gsd")
+    box = feature.get("bbox")
     return ChmItem(
         item_id=str(feature.get("id", "")),
         year=int(year),
@@ -141,6 +146,7 @@ def _item(feature: dict[str, Any]) -> ChmItem | None:
         epsg=int(code.split(":")[1]) if code.startswith("EPSG:") else None,
         model=str(props.get("chm:model") or ""),
         source_gsd=float(gsd) if gsd is not None else None,
+        bbox=tuple(float(v) for v in box[:4]) if box and len(box) >= 4 else None,
     )
 
 
@@ -213,8 +219,18 @@ def box_grid(bbox_4326: Bounds, epsg: int, *, pad_m: float = 150.0) -> Bounds:
     return snap_bounds(utm, snap_m=SNAP_M, pad_m=pad_m)
 
 
-def _paste(src: Any, epsg: int, bounds: Bounds) -> np.ndarray:
-    """One height raster on the 0.6 m grid of ``bounds`` (no data outside it)."""
+def paste_window(src: Any, epsg: int, bounds: Bounds) -> np.ndarray:
+    """One open height raster on the 0.6 m grid of ``bounds``.
+
+    Args:
+        src: An open rasterio dataset of the archive.
+        epsg: EPSG code of the grid.
+        bounds: Extent of the grid, on the 0.6 m lattice.
+
+    Returns:
+        ``(rows, cols)`` uint16 in the units of the source, :data:`NODATA`
+        where the raster has no height or does not reach.
+    """
     from rasterio.crs import CRS
     from rasterio.enums import Resampling
     from rasterio.errors import WindowError
@@ -285,7 +301,7 @@ def read_chm_window(
                 filled.append(0)
                 continue
             with rasterio.open(source) as src:
-                block = _paste(src, epsg, bounds)
+                block = paste_window(src, epsg, bounds)
             fill = empty & (block != NODATA)
             out[fill] = block[fill]
             filled.append(int(fill.sum()))

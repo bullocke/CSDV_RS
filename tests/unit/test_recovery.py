@@ -1,0 +1,265 @@
+"""Tests for the recovery tables: grid, metrics, tables and columns. No network."""
+
+from __future__ import annotations
+
+import contextlib
+import json
+from pathlib import Path
+
+import geopandas as gpd
+import numpy as np
+import pandas as pd
+import pytest
+import rasterio
+from shapely.geometry import box
+
+from csdv_core.download.naip_chm import NODATA
+from csdv_core.recovery import schema, tables
+from csdv_core.recovery.fetch import read_heights, year_path
+from csdv_core.recovery.grid import CELL_M, CELL_PX, GSD, box_window, unit_grid
+from csdv_core.recovery.metrics import MetricSettings, unit_records
+
+EPSG = 26916
+UNIT = "q3908662"
+X0, Y0 = 1800 * CELL_M, 14000 * CELL_M
+#: A 60 m patch cut between 2014 and 2016, and a later cut on its west half.
+PATCH_A = box(X0 + 120, Y0 + 120, X0 + 180, Y0 + 180)
+PATCH_B = box(X0 + 120, Y0 + 120, X0 + 150, Y0 + 180)
+YEARS = (2012, 2014, 2016, 2018, 2020)
+
+
+def _patches() -> gpd.GeoDataFrame:
+    return gpd.GeoDataFrame(
+        {
+            "patch_id": ["a", "b"],
+            "date_a": ["2014-07-01", "2018-07-01"],
+            "date_b": ["2016-07-01", "2020-07-01"],
+            "interval": ["2014_2016", "2018_2020"],
+            "area_ha": [0.36, 0.18],
+        },
+        geometry=[PATCH_A, PATCH_B],
+        crs=f"EPSG:{EPSG}",
+    )
+
+
+def _heights(grid, year: int) -> np.ndarray:
+    """Forest of 20 m, the east half of patch A cleared from 2016, 2018 failed."""
+    arr = np.full((grid.height, grid.width), 20.0, dtype="float32")
+    if year >= 2016:
+        r0, c0, r1, c1 = box_window(
+            grid, box(X0 + 150, Y0 + 120, X0 + 180, Y0 + 180).bounds
+        )
+        arr[r0:r1, c0:c1] = 0.5 if year == 2016 else 3.0
+    if year == 2018:
+        arr *= 0.3
+    return arr
+
+
+@pytest.fixture()
+def store(tmp_path: Path):
+    patches = _patches()
+    grid = unit_grid(UNIT, patches, EPSG)
+    for year in YEARS:
+        path = year_path(tmp_path, UNIT, year)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with rasterio.open(
+            path,
+            "w",
+            driver="GTiff",
+            dtype="uint16",
+            nodata=NODATA,
+            count=1,
+            crs=f"EPSG:{EPSG}",
+            transform=grid.transform,
+            width=grid.width,
+            height=grid.height,
+            tiled=True,
+            blockxsize=CELL_PX,
+            blockysize=CELL_PX,
+        ) as dst:
+            dst.write((_heights(grid, year) * 100).round().astype("uint16"), 1)
+    return tmp_path, grid, patches
+
+
+def _records(store, **kwargs):
+    folder, grid, patches = store
+    cells = {
+        year: pd.DataFrame(
+            {
+                "col": [c for c, _ in grid.cells],
+                "row": [r for _, r in grid.cells],
+                "item_id": f"tile_{year}",
+                "date": f"{year}-07-01",
+                "source_gsd": 0.6,
+                "model": "m.pt",
+                "n_valid": CELL_PX * CELL_PX,
+                "n_sources": 1,
+            }
+        )
+        for year in YEARS
+    }
+    with contextlib.ExitStack() as stack:
+        datasets = {
+            y: stack.enter_context(rasterio.open(year_path(folder, UNIT, y)))
+            for y in YEARS
+        }
+        return unit_records(datasets, grid, patches, cells=cells, **kwargs)
+
+
+def test_grid_holds_patch_and_halo() -> None:
+    grid = unit_grid(UNIT, _patches(), EPSG)
+    assert grid.width % CELL_PX == 0 and grid.height % CELL_PX == 0
+    r0, c0, r1, c1 = box_window(grid, PATCH_A.bounds)
+    assert (r1 - r0, c1 - c0) == (round(60 / GSD), round(60 / GSD))
+    assert set(grid.patch_cells) <= set(grid.cells)
+
+
+def test_read_heights_gives_metres(store) -> None:
+    folder, grid, _ = store
+    with rasterio.open(year_path(folder, UNIT, 2012)) as src:
+        arr = read_heights(src, box_window(grid, PATCH_A.bounds))
+    assert arr.dtype == np.float32
+    assert np.allclose(arr, 20.0)
+
+
+def test_records_follow_a_loss_and_flag_a_failed_year(store) -> None:
+    years, patches, timing = _records(store)
+    a = years[years["patch_id"] == "a"].set_index("year")
+    assert list(a.index) == list(YEARS)
+    assert a.loc[2014, "crown_fraction"] == pytest.approx(1.0)
+    assert a.loc[2016, "crown_fraction"] == pytest.approx(0.5, abs=0.02)
+    assert a.loc[2016, "chm_mean"] == pytest.approx(10.25, abs=0.3)
+    assert a.loc[2020, "newgap_cover"] == pytest.approx(1.0)
+    assert a.loc[2016, "newgap_cover"] == pytest.approx(0.0)
+    assert a.loc[2018, "chm_flag"] == "low"
+    assert a.loc[2018, "ref_height_ratio"] == pytest.approx(0.3, abs=0.01)
+    assert (a.drop(index=2018)["chm_flag"] == "ok").all()
+    assert a.loc[2016, "image_date"] == "2016-07-01"
+    row = patches.set_index("patch_id").loc["a"]
+    assert (row["pre_year"], row["post_year"], row["last_year"]) == (2014, 2016, 2020)
+    assert row["canopy_loss_frac"] == pytest.approx(0.5, abs=0.02)
+    assert row["gap_patch_count"] == 1
+    assert len(timing) == 2
+
+
+def test_before_year_skips_a_failed_year(store) -> None:
+    _, patches, _ = _records(store, only=["b"])
+    row = patches.iloc[0]
+    assert row["patch_id"] == "b"
+    assert row["pre_year"] == 2016
+    assert row["post_year"] == 2020
+
+
+def test_reference_keeps_other_patches_out(store) -> None:
+    years, _, _ = _records(store, only=["b"])
+    # Patch A lies beside patch B and was cut: none of it may be reference.
+    assert (years["ref_cover"] == 1.0).all()
+
+
+def test_few_years_get_no_flag(store) -> None:
+    folder, grid, patches = store
+    with rasterio.open(year_path(folder, UNIT, 2018)) as src:
+        years, rows, _ = unit_records(
+            {2018: src}, grid, patches, settings=MetricSettings()
+        )
+    assert set(years["chm_flag"]) == {"few_years"}
+    rows = rows.set_index("patch_id")
+    # 2018 follows the loss of patch A and has no year before it to compare with.
+    assert rows.loc["a", "post_year"] == 2018
+    assert rows.loc["a", "comp_basis"] == "post_only"
+    assert pd.isna(rows.loc["b", "post_year"])
+
+
+def test_repeat_table_finds_the_later_loss() -> None:
+    repeats = tables.repeat_table(_patches()).set_index("patch_id")
+    assert repeats.loc["a", "repeat_share"] == pytest.approx(0.5)
+    assert str(repeats.loc["a", "repeat_date_a"]) == "2018-07-01"
+    assert repeats.loc["b", "prior_share"] == pytest.approx(1.0)
+    assert repeats.loc["b", "repeat_share"] == 0.0
+
+
+def test_tables_have_the_listed_columns(store, tmp_path: Path) -> None:
+    raw_years, raw_patches, _ = _records(store)
+    layer = _patches().to_crs(5070)
+    repeats = tables.repeat_table(layer)
+    years = tables.patch_years_table(
+        raw_years,
+        raw_patches,
+        layer,
+        repeats,
+        layer="blk__m",
+        unit=UNIT,
+        run_id="blk__m__k",
+    )
+    assert list(years.columns) == schema.column_names("patch_years")
+    a = years[years["patch_id"] == "a"].set_index("year")
+    assert list(a["date_role"]) == ["earlier", "pre", "post", "monitor", "monitor"]
+    assert a.loc[2016, "years_since_dist"] == 0
+    assert a.loc[2016, "cover_recovery"] == pytest.approx(0.5, abs=0.02)
+    assert a.loc[2016, "rel_height"] == pytest.approx(0.51, abs=0.02)
+    assert not a.loc[2016, "repeat_dist_flag"] and a.loc[2020, "repeat_dist_flag"]
+    assert pd.isna(a.loc[2018, "height_growth_rate"])
+    assert a["stage"].isna().all()
+
+    patches = tables.patches_table(
+        years,
+        raw_patches,
+        layer,
+        repeats,
+        layer="blk__m",
+        block="blk",
+        run_id="blk__m__k",
+    )
+    assert list(patches.columns) == schema.column_names("patches")
+    row = patches.set_index("patch_id").loc["a"]
+    assert row["date_source"] == "naip_interval"
+    assert str(row["date_best"]) == "2015-07-01"
+    assert row["d_crown_fraction"] == pytest.approx(-0.5, abs=0.02)
+    assert row["cover_regained"] == pytest.approx(0.5, abs=0.02)
+    assert row["years_since_dist_last"] == 4
+    assert row["shape_index"] == pytest.approx(4 / (2 * np.sqrt(np.pi)), abs=0.02)
+
+    status = tables.write_unit(tmp_path / "run", UNIT, years, patches, seconds=1.0)
+    assert json.loads(status.read_text())["patch_years"] == len(years)
+    back = pd.read_parquet(tmp_path / "run" / "parts" / f"{UNIT}.parquet")
+    assert str(back["year"].dtype) in ("int32", "Int32")
+
+
+def test_runs_row_and_key() -> None:
+    settings = MetricSettings().as_dict()
+    key = tables.run_key(settings, {"naipcrowns_version": "0.3.0"})
+    assert len(key) == 8
+    assert key != tables.run_key(
+        {**settings, "forest_m": 6.0}, {"naipcrowns_version": "0.3.0"}
+    )
+    row = tables.runs_row(
+        run_id=f"blk__m__{key}",
+        layer="blk__m",
+        block="blk",
+        model="m",
+        patch_threshold=90,
+        patch_grow=50,
+        units=[UNIT],
+        n_patches=2,
+        n_patch_years=10,
+        years=YEARS,
+        chm_source="test",
+        chm_models=["m.pt"],
+        versions={"k": "none"},
+        settings=settings,
+    )
+    assert list(row.columns) == schema.column_names("runs")
+    assert row.loc[0, "config_hash"] == key
+
+
+def test_conform_refuses_unknown_columns() -> None:
+    with pytest.raises(ValueError, match="not in recovery_columns"):
+        schema.conform(
+            pd.DataFrame({"patch_id": ["a"], "surprise": [1]}), "patch_years"
+        )
+
+
+def test_every_column_is_defined() -> None:
+    frame = schema.columns_frame()
+    assert (frame["definition"].str.len() > 10).all()
+    assert set(frame["table"]) == set(schema.TABLES)

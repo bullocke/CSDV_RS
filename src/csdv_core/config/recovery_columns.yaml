@@ -1,0 +1,265 @@
+# Columns of the recovery tables: patches, patch_years, runs.
+#
+# The one list that the code, the guide and the page read
+# (csdv_core.recovery.schema). A table is written with exactly these columns,
+# in this order. To add a column, add it here and raise `version`.
+#
+# Per column: name, type (string, bool, int32, int64, float32, float64, date,
+# timestamp, geometry), unit, group (a heading for the guide), form (the field
+# of Planning/Disturbance_Protocol/protocol_v1.yaml it fills, as
+# "Tab: name", or "" when the form has none) and definition.
+#
+# Words used below. "Canopy" is a height of 2 m or more. "Image year" is the
+# NAIP program year of a height model. "Before year" and "after year" are the
+# years a patch's values before and after the loss are taken from (patches:
+# pre_year, post_year).
+version: 1
+protocol_version: 1
+
+tables:
+  patch_years:
+    description: One row per patch and image year. The Monitoring tab of the form, with the Components tab as columns.
+    key: [layer, patch_id, year]
+    columns:
+      - {name: layer, type: string, unit: "", group: key, form: "", definition: "Patch layer: block, two underscores, model. A patch ID is stable only inside one layer."}
+      - {name: patch_id, type: string, unit: "", group: key, form: "Monitoring: stand_id", definition: "Patch ID of the layer: unit, interval and a running number."}
+      - {name: unit, type: string, unit: "", group: key, form: "Data & Provenance: site", definition: "The 7.5 minute quad that holds the patch and whose task computed the row."}
+      - {name: year, type: int32, unit: year, group: key, form: "Monitoring: year", definition: "NAIP program year of the height model."}
+      - {name: run_id, type: string, unit: "", group: key, form: "Classification: run_id", definition: "Processing run, a row of the table runs."}
+
+      - {name: image_date, type: date, unit: "", group: image, form: "Monitoring: date", definition: "Date of the NAIP image behind the height model, of the tile that covers most of the patch's cells."}
+      - {name: n_image_dates, type: int32, unit: count, group: image, form: "", definition: "Distinct image dates among the cells the patch touches."}
+      - {name: native_res_m, type: float32, unit: m, group: image, form: "Pre-Disturbance: native_res_m", definition: "Pixel size of the NAIP image before the height model resampled it to 0.6 m."}
+      - {name: chm_item, type: string, unit: "", group: image, form: "Data & Provenance: file_path", definition: "Archive item (tile) that covers most of the patch's cells."}
+      - {name: chm_model, type: string, unit: "", group: image, form: "Data & Provenance: chm_model_version", definition: "Checkpoint that made the height model."}
+      - {name: date_role, type: string, unit: "", group: image, form: "Monitoring: date_role", definition: "Place of the year against the patch's interval: earlier, pre (the year of date_a), inside (between the two dates), post (the year of date_b), monitor (later)."}
+      - {name: years_since_dist, type: int32, unit: years, group: image, form: "Monitoring: years_since_dist", definition: "Image year minus the year of date_b. Negative before the loss."}
+      - {name: years_since_loss, type: float32, unit: years, group: image, form: "", definition: "Years from date_best of the patch to the image date. Negative before the loss."}
+
+      - {name: n_pixels, type: int32, unit: count, group: support, form: "Pre-Disturbance: n_pixels", definition: "Pixels of 0.6 m inside the patch that have a height."}
+      - {name: valid_share, type: float32, unit: fraction, group: support, form: "", definition: "n_pixels over all pixels inside the patch."}
+
+      - {name: crown_fraction, type: float32, unit: fraction, group: cover, form: "Pre-Disturbance: crown_fraction", definition: "Share of the patch's pixels at 2 m or more (canopy cover)."}
+      - {name: gap_fraction, type: float32, unit: fraction, group: cover, form: "Pre-Disturbance: gap_fraction", definition: "Share of the patch's pixels under 2 m."}
+      - {name: shrub_fraction, type: float32, unit: fraction, group: cover, form: "Pre-Disturbance: shrub_fraction", definition: "Share of pixels from 0.5 to 2 m."}
+      - {name: small_tree_fraction, type: float32, unit: fraction, group: cover, form: "Pre-Disturbance: small_tree_fraction", definition: "Share of pixels from 2 to 10 m."}
+      - {name: mid_canopy_fraction, type: float32, unit: fraction, group: cover, form: "Pre-Disturbance: mid_canopy_fraction", definition: "Share of pixels from 10 to 20 m."}
+      - {name: tall_canopy_fraction, type: float32, unit: fraction, group: cover, form: "Pre-Disturbance: tall_canopy_fraction", definition: "Share of pixels of 20 m or more."}
+
+      - {name: chm_mean, type: float32, unit: m, group: height, form: "", definition: "Mean height of every pixel of the patch, ground included. The height measure that follows a patch through a clearing and its regrowth."}
+      - {name: chm_median, type: float32, unit: m, group: height, form: "", definition: "Median height of every pixel of the patch."}
+      - {name: chm_p90, type: float32, unit: m, group: height, form: "", definition: "90th percentile of the height of every pixel of the patch."}
+      - {name: height_mean, type: float32, unit: m, group: height, form: "Pre-Disturbance: height_mean", definition: "Mean height of the canopy pixels (2 m or more). Empty under 10 canopy pixels."}
+      - {name: height_median, type: float32, unit: m, group: height, form: "Pre-Disturbance: height_median", definition: "Median height of the canopy pixels."}
+      - {name: height_p90, type: float32, unit: m, group: height, form: "Pre-Disturbance: height_p90", definition: "90th percentile of the height of the canopy pixels."}
+      - {name: height_max, type: float32, unit: m, group: height, form: "Pre-Disturbance: height_max", definition: "Tallest pixel of the patch."}
+      - {name: height_sd, type: float32, unit: m, group: height, form: "Pre-Disturbance: height_sd", definition: "Standard deviation of the height of the canopy pixels."}
+      - {name: height_cv, type: float32, unit: ratio, group: height, form: "Pre-Disturbance: height_cv", definition: "height_sd over height_mean."}
+
+      - {name: edge_density, type: float32, unit: m/m2, group: pattern, form: "Pre-Disturbance: edge_density", definition: "Length of the boundary between canopy and gap inside the patch per square metre of patch."}
+      - {name: linearity_index, type: float32, unit: index, group: pattern, form: "Pre-Disturbance: linearity_index", definition: "How far the gaps of the patch line up in one direction (zonal.spatial.stand_linearity)."}
+      - {name: row_directionality, type: float32, unit: index, group: pattern, form: "Pre-Disturbance: row_directionality", definition: "Strength of one dominant direction in the height surface, as rows of a plantation give (zonal.spatial.stand_row_directionality)."}
+      - {name: gap_persistence, type: float32, unit: fraction, group: pattern, form: "Pre-Disturbance: gap_persistence", definition: "Share of the patch's pixels that are gap in this year and in the image year before it, over the pixels with a height in both."}
+
+      - {name: crown_count, type: int32, unit: count, group: crowns, form: "Pre-Disturbance: crown_count", definition: "Segmented crowns whose tree top lies inside the patch."}
+      - {name: crown_density_ha, type: float32, unit: 1/ha, group: crowns, form: "Pre-Disturbance: crown_density_ha", definition: "crown_count per hectare of the patch that has a height."}
+      - {name: crown_mean, type: float32, unit: m, group: crowns, form: "Pre-Disturbance: crown_mean", definition: "Mean crown diameter. Empty under 75 crowns."}
+      - {name: crown_cv, type: float32, unit: ratio, group: crowns, form: "Pre-Disturbance: crown_cv", definition: "Standard deviation of crown diameter over its mean. Empty under 75 crowns."}
+      - {name: crown_p90, type: float32, unit: m, group: crowns, form: "Pre-Disturbance: crown_p90", definition: "90th percentile of crown diameter. Empty under 75 crowns."}
+      - {name: crown_height_sd, type: float32, unit: m, group: crowns, form: "Pre-Disturbance: crown_height_sd", definition: "Standard deviation of the heights of the tree tops. Empty under 2 crowns."}
+      - {name: crown_height_top25_mean, type: float32, unit: m, group: crowns, form: "Pre-Disturbance: crown_height_top25_mean", definition: "Mean height of the tallest quarter of the tree tops."}
+      - {name: resid_crown_density_ha, type: float32, unit: 1/ha, group: crowns, form: "Post-Disturbance: residual_crown_density_ha", definition: "Crowns whose tree top lies in residual canopy, per hectare of the patch."}
+
+      - {name: agb_mg, type: float32, unit: Mg, group: biomass, form: "", definition: "Sum of the raw crown biomass of the patch's crowns (crown allometry of the biome, no factor K). Provisional."}
+      - {name: agb_mg_ha, type: float32, unit: Mg/ha, group: biomass, form: "", definition: "agb_mg per hectare of the patch that has a height."}
+
+      - {name: resid_cover, type: float32, unit: fraction, group: components, form: "Components: crown_fraction", definition: "Canopy cover of the residual canopy (canopy in the before year and in the after year) in this year."}
+      - {name: resid_height_median, type: float32, unit: m, group: components, form: "Components: height_median", definition: "Median height of every pixel of the residual canopy."}
+      - {name: resid_height_p90, type: float32, unit: m, group: components, form: "Components: height_p90", definition: "90th percentile of the height of the residual canopy."}
+      - {name: resid_height_sd, type: float32, unit: m, group: components, form: "Components: height_sd", definition: "Standard deviation of the height of the residual canopy."}
+      - {name: resid_loss_frac, type: float32, unit: fraction, group: components, form: "Components: residual_loss_frac", definition: "Share of the residual canopy that is gap in this year. Empty before the after year."}
+      - {name: newgap_cover, type: float32, unit: fraction, group: components, form: "Components: crown_fraction", definition: "Canopy cover of the new gaps (canopy in the before year, gap in the after year) in this year. The share of the lost canopy that is canopy again."}
+      - {name: newgap_height_median, type: float32, unit: m, group: components, form: "Components: height_median", definition: "Median height of every pixel of the new gaps."}
+      - {name: newgap_height_p90, type: float32, unit: m, group: components, form: "Components: height_p90", definition: "90th percentile of the height of the new gaps."}
+      - {name: newgap_height_sd, type: float32, unit: m, group: components, form: "Components: height_sd", definition: "Standard deviation of the height of the new gaps."}
+      - {name: newgap_d_height_median_post, type: float32, unit: m, group: components, form: "Components: d_height_median_post", definition: "newgap_height_median minus its value in the after year."}
+      - {name: newgap_height_dist_slope, type: float32, unit: m/m, group: components, form: "Components: height_dist_slope", definition: "Slope of height against distance to the residual canopy over the new-gap pixels within 10 m of it. Negative where regrowth is slower away from residual trees."}
+
+      - {name: ref_n_pixels, type: int32, unit: count, group: quality, form: "", definition: "Pixels of reference forest with a height in this year. Reference forest is ground 10 to 60 m from the patch that no interval of the layer flags and that is 5 m or taller in at least half of the image years."}
+      - {name: ref_cover, type: float32, unit: fraction, group: quality, form: "", definition: "Canopy cover of the reference forest in this year."}
+      - {name: ref_chm_mean, type: float32, unit: m, group: quality, form: "", definition: "Mean height of the reference forest in this year."}
+      - {name: ref_height_p90, type: float32, unit: m, group: quality, form: "", definition: "90th percentile of the height of the reference forest in this year."}
+      - {name: ref_cover_ratio, type: float32, unit: ratio, group: quality, form: "", definition: "ref_cover over its median across the image years of the patch."}
+      - {name: ref_height_ratio, type: float32, unit: ratio, group: quality, form: "", definition: "ref_chm_mean over its median across the image years of the patch."}
+      - {name: chm_flag, type: string, unit: "", group: quality, form: "", definition: "Quality of the height model at the patch in this year: ok, low (ref_cover_ratio under 0.7 or ref_height_ratio under 0.5, a failed flight), no_reference (under 1,000 reference pixels) or few_years (under three image years, so there is no median to compare with). The smaller shifts in level between flights are in the two ratio columns."}
+
+      - {name: rel_height, type: float32, unit: ratio, group: recovery, form: "", definition: "chm_mean of the patch over ref_chm_mean of the same year: the patch's height as a share of the unchanged forest beside it. Free of the shift in level between flights."}
+      - {name: rel_cover, type: float32, unit: ratio, group: recovery, form: "", definition: "crown_fraction of the patch over ref_cover of the same year."}
+      - {name: height_recovery, type: float32, unit: ratio, group: recovery, form: "Monitoring: height_recovery", definition: "chm_p90 of this year over chm_p90 of the before year. The form names the canopy percentile. All pixels are used here, because the canopy percentile of a clearing describes its few residual trees."}
+      - {name: cover_recovery, type: float32, unit: ratio, group: recovery, form: "Monitoring: cover_recovery", definition: "crown_fraction of this year over crown_fraction of the before year."}
+      - {name: agb_recovery, type: float32, unit: ratio, group: recovery, form: "", definition: "agb_mg_ha of this year over agb_mg_ha of the before year."}
+      - {name: height_growth_rate, type: float32, unit: m/year, group: recovery, form: "Monitoring: height_growth_rate", definition: "Change of chm_p90 since the image year before, over the years between the two image dates. Empty when either year is flagged low."}
+      - {name: repeat_dist_flag, type: bool, unit: "", group: recovery, form: "Monitoring: repeat_dist_flag", definition: "True when the image year is later than date_a of a later patch of the layer on the same ground (patches: repeat_share above 0). From then on the record mixes two losses."}
+
+      - {name: stage, type: string, unit: "", group: classification, form: "Pre-Disturbance: stage", definition: "Developmental stage. Empty in version 1."}
+      - {name: stage_score, type: float32, unit: "", group: classification, form: "Pre-Disturbance: stage_score", definition: "Score of the stage. Empty in version 1."}
+      - {name: stage_n_metrics, type: int32, unit: count, group: classification, form: "Pre-Disturbance: stage_n_metrics", definition: "Metrics behind the stage. Empty in version 1."}
+      - {name: stage_changed, type: bool, unit: "", group: classification, form: "Monitoring: stage_changed", definition: "Whether the stage differs from the image year before. Empty in version 1."}
+      - {name: years_in_stage, type: int32, unit: years, group: classification, form: "Monitoring: years_in_stage", definition: "Years in the present stage. Empty in version 1."}
+      - {name: envelope_departure, type: float32, unit: "", group: classification, form: "Monitoring: envelope_departure", definition: "Departure from the expected development. Empty in version 1."}
+
+      - {name: unavailable_reasons, type: string, unit: "", group: provenance, form: "Data & Provenance: unavailable_reasons", definition: "Metrics that could not be computed in this year and why, as metric: reason, separated by the sign |."}
+
+  patches:
+    description: One row per patch. The columns of the patch layer, the state before and after the loss, and the recovery numbers.
+    key: [layer, patch_id]
+    columns:
+      - {name: layer, type: string, unit: "", group: key, form: "", definition: "Patch layer: block, two underscores, model."}
+      - {name: patch_id, type: string, unit: "", group: key, form: "AIS Polygon: stand_id", definition: "Patch ID of the layer."}
+      - {name: block, type: string, unit: "", group: key, form: "AIS Polygon: state", definition: "Block of quads the layer was built for."}
+      - {name: unit, type: string, unit: "", group: key, form: "AIS Polygon: doqq", definition: "The quad that holds most of the patch."}
+      - {name: units, type: string, unit: "", group: key, form: "AIS Polygon: doqq", definition: "Every quad the patch has cells in, joined with +."}
+      - {name: model, type: string, unit: "", group: key, form: "", definition: "Pair model that mapped the patch."}
+      - {name: run_id, type: string, unit: "", group: key, form: "Classification: run_id", definition: "Processing run, a row of the table runs."}
+
+      - {name: interval, type: string, unit: "", group: patch layer, form: "", definition: "The two image years of the loss, as 2018_2020."}
+      - {name: date_a, type: date, unit: "", group: patch layer, form: "AIS Polygon: last_pre_year", definition: "Image date before the loss."}
+      - {name: date_b, type: date, unit: "", group: patch layer, form: "AIS Polygon: first_post_year", definition: "Image date after the loss."}
+      - {name: area_ha, type: float32, unit: ha, group: patch layer, form: "AIS Polygon: area_ha", definition: "Area of the patch."}
+      - {name: cells, type: int32, unit: count, group: patch layer, form: "", definition: "Map cells of 9.6 m in the patch."}
+      - {name: mean_percent, type: float32, unit: percent, group: patch layer, form: "", definition: "Mean probability of loss the model gives the patch's cells."}
+      - {name: max_percent, type: float32, unit: percent, group: patch layer, form: "", definition: "Highest probability of loss among the patch's cells."}
+      - {name: core_share, type: float32, unit: fraction, group: patch layer, form: "", definition: "Share of the patch's cells at or above the threshold."}
+      - {name: cause, type: string, unit: "", group: patch layer, form: "AIS Polygon: dist_label", definition: "Cause the model names for most core cells: harvest, wind, fire, biotic_mortality, conversion or other. Provisional (ROADMAP, phase 4)."}
+      - {name: cause_share, type: float32, unit: fraction, group: patch layer, form: "AIS Polygon: dist_type", definition: "Share of the core cells with that cause."}
+      - {name: share_harvest, type: float32, unit: fraction, group: patch layer, form: "AIS Polygon: dist_group", definition: "Share of the core cells the model names harvest."}
+      - {name: share_wind, type: float32, unit: fraction, group: patch layer, form: "AIS Polygon: dist_group", definition: "Share named wind."}
+      - {name: share_fire, type: float32, unit: fraction, group: patch layer, form: "AIS Polygon: dist_group", definition: "Share named fire."}
+      - {name: share_biotic_mortality, type: float32, unit: fraction, group: patch layer, form: "AIS Polygon: dist_group", definition: "Share named insect or disease mortality."}
+      - {name: share_conversion, type: float32, unit: fraction, group: patch layer, form: "AIS Polygon: dist_group", definition: "Share named conversion to another land use."}
+      - {name: share_other, type: float32, unit: fraction, group: patch layer, form: "AIS Polygon: dist_group", definition: "Share named other."}
+      - {name: cover_before, type: float32, unit: fraction, group: patch layer, form: "", definition: "Canopy cover above 5 m at date_a, from the 19.2 m layer of the mapping run."}
+      - {name: cover_after, type: float32, unit: fraction, group: patch layer, form: "", definition: "The same at date_b."}
+      - {name: cover_loss, type: float32, unit: fraction, group: patch layer, form: "", definition: "1 minus cover_after over cover_before."}
+      - {name: height_before, type: float32, unit: m, group: patch layer, form: "", definition: "Mean canopy height at date_a, from the layer of the mapping run."}
+      - {name: height_after, type: float32, unit: m, group: patch layer, form: "", definition: "The same at date_b."}
+      - {name: height_loss, type: float32, unit: fraction, group: patch layer, form: "", definition: "1 minus height_after over height_before."}
+      - {name: bg_cover_loss, type: float32, unit: fraction, group: patch layer, form: "", definition: "cover_loss of the quad's forest that the model does not flag in the interval."}
+      - {name: bg_height_loss, type: float32, unit: fraction, group: patch layer, form: "", definition: "height_loss of the same forest."}
+      - {name: change_class, type: string, unit: "", group: patch layer, form: "Post-Disturbance: dist_extent", definition: "clear when cover_loss exceeds bg_cover_loss by 0.08 or more, slight below that, unknown without a height layer."}
+      - {name: on_edge, type: bool, unit: "", group: patch layer, form: "", definition: "True when the patch touches the edge of the block."}
+      - {name: threshold, type: int32, unit: percent, group: patch layer, form: "", definition: "Probability a core cell needs."}
+      - {name: grow, type: int32, unit: percent, group: patch layer, form: "", definition: "Probability a cell needs to join a patch."}
+      - {name: parts, type: int32, unit: count, group: patch layer, form: "AIS Polygon: n_parts", definition: "Parts of the patch joined across quad edges."}
+      - {name: lon, type: float64, unit: degrees, group: patch layer, form: "AIS Polygon: centroid_lat, centroid_lon", definition: "Longitude of a point inside the patch."}
+      - {name: lat, type: float64, unit: degrees, group: patch layer, form: "AIS Polygon: centroid_lat, centroid_lon", definition: "Latitude of that point."}
+
+      - {name: date_lo, type: date, unit: "", group: date, form: "", definition: "Latest date at which the patch still stood. date_a until the patch is dated."}
+      - {name: date_hi, type: date, unit: "", group: date, form: "", definition: "Earliest date at which the loss is seen. date_b until the patch is dated."}
+      - {name: date_best, type: date, unit: "", group: date, form: "", definition: "Best single date of the loss. The middle of date_lo and date_hi until the patch is dated."}
+      - {name: date_source, type: string, unit: "", group: date, form: "", definition: "Where the bracket comes from. naip_interval until the patch is dated."}
+
+      - {name: perimeter_m, type: float32, unit: m, group: shape, form: "AIS Polygon: perimeter_m", definition: "Length of the outline, holes included."}
+      - {name: shape_index, type: float32, unit: ratio, group: shape, form: "AIS Polygon: shape_index", definition: "Perimeter over the perimeter of a circle of the same area."}
+      - {name: bbox_fill, type: float32, unit: fraction, group: shape, form: "AIS Polygon: bbox_fill", definition: "Area of the patch over the area of its bounding box."}
+      - {name: biome, type: string, unit: "", group: shape, form: "", definition: "Biome at the patch, which chooses the crown allometry."}
+      - {name: model_biome, type: string, unit: "", group: shape, form: "", definition: "Biome whose allometry is used. Differs from biome where a biome borrows a model."}
+
+      - {name: comp_basis, type: string, unit: "", group: components, form: "", definition: "How the patch was split into residual canopy and gaps: pre_post (both years), post_only (no before year, canopy of the after year is residual) or empty."}
+      - {name: residual_frac, type: float32, unit: fraction, group: components, form: "Post-Disturbance: residual_frac", definition: "Share of the patch that is canopy in the before year and in the after year."}
+      - {name: new_gap_frac, type: float32, unit: fraction, group: components, form: "Post-Disturbance: new_gap_frac", definition: "Share of the patch that is canopy in the before year and gap in the after year."}
+      - {name: preexisting_gap_frac, type: float32, unit: fraction, group: components, form: "", definition: "Share of the patch that was gap in the before year."}
+      - {name: canopy_loss_frac, type: float32, unit: fraction, group: components, form: "Post-Disturbance: canopy_loss_frac", definition: "Share of the canopy pixels of the before year that are gap in the after year."}
+      - {name: gap_patch_count, type: int32, unit: count, group: components, form: "Post-Disturbance: gap_patch_count", definition: "Connected new gaps of 9 square metres or more."}
+      - {name: gap_patch_area_mean, type: float32, unit: m2, group: components, form: "Post-Disturbance: gap_patch_area_mean", definition: "Mean area of those gaps."}
+      - {name: gap_patch_area_p90, type: float32, unit: m2, group: components, form: "Post-Disturbance: gap_patch_area_p90", definition: "90th percentile of their area."}
+      - {name: dist_residual_mean, type: float32, unit: m, group: components, form: "Post-Disturbance: dist_residual_mean", definition: "Mean distance from a new-gap pixel to the nearest residual canopy inside the patch."}
+      - {name: dist_residual_max, type: float32, unit: m, group: components, form: "Post-Disturbance: dist_residual_max", definition: "Largest such distance."}
+
+      - {name: repeat_share, type: float32, unit: fraction, group: repeat, form: "Post-Disturbance: repeat_dist_flag", definition: "Share of the patch's area that a patch of a later interval of the layer covers."}
+      - {name: repeat_date_a, type: date, unit: "", group: repeat, form: "", definition: "date_a of the earliest such patch. The record is clean up to this date."}
+      - {name: prior_share, type: float32, unit: fraction, group: repeat, form: "", definition: "Share of the patch's area that a patch of an earlier interval covers."}
+
+      - {name: n_years, type: int32, unit: count, group: record, form: "", definition: "Image years with a row in patch_years."}
+      - {name: n_years_low, type: int32, unit: count, group: record, form: "", definition: "Of those, the years flagged low."}
+      - {name: pre_year, type: int32, unit: year, group: record, form: "Pre-Disturbance: date", definition: "Before year: the latest image year up to the year of date_a that is not flagged low."}
+      - {name: post_year, type: int32, unit: year, group: record, form: "Post-Disturbance: post_date", definition: "After year: the earliest image year from the year of date_b that is not flagged low."}
+      - {name: last_year, type: int32, unit: year, group: record, form: "", definition: "Latest image year that is not flagged low."}
+
+      - {name: pre_crown_fraction, type: float32, unit: fraction, group: before and after, form: "Pre-Disturbance: crown_fraction", definition: "crown_fraction of the before year."}
+      - {name: post_crown_fraction, type: float32, unit: fraction, group: before and after, form: "", definition: "crown_fraction of the after year."}
+      - {name: last_crown_fraction, type: float32, unit: fraction, group: before and after, form: "", definition: "crown_fraction of the last year."}
+      - {name: pre_chm_mean, type: float32, unit: m, group: before and after, form: "", definition: "chm_mean of the before year."}
+      - {name: post_chm_mean, type: float32, unit: m, group: before and after, form: "", definition: "chm_mean of the after year."}
+      - {name: last_chm_mean, type: float32, unit: m, group: before and after, form: "", definition: "chm_mean of the last year."}
+      - {name: pre_chm_p90, type: float32, unit: m, group: before and after, form: "Pre-Disturbance: height_p90", definition: "chm_p90 of the before year."}
+      - {name: post_chm_p90, type: float32, unit: m, group: before and after, form: "", definition: "chm_p90 of the after year."}
+      - {name: last_chm_p90, type: float32, unit: m, group: before and after, form: "", definition: "chm_p90 of the last year."}
+      - {name: pre_crown_count, type: int32, unit: count, group: before and after, form: "Pre-Disturbance: crown_count", definition: "crown_count of the before year."}
+      - {name: post_crown_count, type: int32, unit: count, group: before and after, form: "", definition: "crown_count of the after year."}
+      - {name: last_crown_count, type: int32, unit: count, group: before and after, form: "", definition: "crown_count of the last year."}
+      - {name: pre_agb_mg_ha, type: float32, unit: Mg/ha, group: before and after, form: "", definition: "agb_mg_ha of the before year. Raw crown biomass, no factor K. Provisional."}
+      - {name: post_agb_mg_ha, type: float32, unit: Mg/ha, group: before and after, form: "", definition: "agb_mg_ha of the after year."}
+      - {name: last_agb_mg_ha, type: float32, unit: Mg/ha, group: before and after, form: "", definition: "agb_mg_ha of the last year."}
+
+      - {name: d_crown_fraction, type: float32, unit: fraction, group: change, form: "Post-Disturbance: d_crown_fraction", definition: "crown_fraction of the after year minus that of the before year."}
+      - {name: d_gap_fraction, type: float32, unit: fraction, group: change, form: "Post-Disturbance: d_gap_fraction", definition: "The same for gap_fraction."}
+      - {name: d_height_p90, type: float32, unit: m, group: change, form: "Post-Disturbance: d_height_p90", definition: "The same for height_p90 (canopy pixels)."}
+      - {name: d_height_mean, type: float32, unit: m, group: change, form: "Post-Disturbance: d_height_mean", definition: "The same for height_mean (canopy pixels)."}
+      - {name: d_chm_mean, type: float32, unit: m, group: change, form: "", definition: "The same for chm_mean (all pixels)."}
+      - {name: d_crown_p90, type: float32, unit: m, group: change, form: "Post-Disturbance: d_crown_p90", definition: "The same for crown_p90."}
+      - {name: d_crown_count, type: int32, unit: count, group: change, form: "Post-Disturbance: d_crown_count", definition: "The same for crown_count."}
+      - {name: d_edge_density, type: float32, unit: m/m2, group: change, form: "Post-Disturbance: d_edge_density", definition: "The same for edge_density."}
+      - {name: d_agb_mg_ha, type: float32, unit: Mg/ha, group: change, form: "", definition: "The same for agb_mg_ha."}
+
+      - {name: pre_rel_height, type: float32, unit: ratio, group: recovery, form: "", definition: "rel_height of the before year."}
+      - {name: post_rel_height, type: float32, unit: ratio, group: recovery, form: "", definition: "rel_height of the after year."}
+      - {name: last_rel_height, type: float32, unit: ratio, group: recovery, form: "", definition: "rel_height of the last year."}
+      - {name: years_since_dist_last, type: int32, unit: years, group: recovery, form: "Classification: years_since_dist_last", definition: "last_year minus the year of date_b."}
+      - {name: height_recovery_last, type: float32, unit: ratio, group: recovery, form: "Monitoring: height_recovery", definition: "last_chm_p90 over pre_chm_p90."}
+      - {name: cover_recovery_last, type: float32, unit: ratio, group: recovery, form: "Monitoring: cover_recovery", definition: "last_crown_fraction over pre_crown_fraction."}
+      - {name: agb_recovery_last, type: float32, unit: ratio, group: recovery, form: "", definition: "last_agb_mg_ha over pre_agb_mg_ha."}
+      - {name: height_regained_m, type: float32, unit: m, group: recovery, form: "", definition: "last_chm_mean minus post_chm_mean."}
+      - {name: cover_regained, type: float32, unit: fraction, group: recovery, form: "", definition: "last_crown_fraction minus post_crown_fraction."}
+      - {name: newgap_cover_last, type: float32, unit: fraction, group: recovery, form: "", definition: "newgap_cover of the last year: the share of the lost canopy that is canopy again."}
+
+      - {name: stage_pre, type: string, unit: "", group: classification, form: "Pre-Disturbance: stage", definition: "Stage before the loss. Empty in version 1."}
+      - {name: stage_post, type: string, unit: "", group: classification, form: "Post-Disturbance: stage_post", definition: "Stage after the loss. Empty in version 1."}
+      - {name: stage_sequence, type: string, unit: "", group: classification, form: "Classification: stage_sequence", definition: "Stages of the image years in order. Empty in version 1."}
+      - {name: traj_group, type: string, unit: "", group: classification, form: "Classification: traj_group", definition: "Trajectory group. Empty in version 1."}
+      - {name: traj_class, type: string, unit: "", group: classification, form: "Classification: traj_class", definition: "Trajectory class. Empty in version 1."}
+      - {name: traj_rule, type: string, unit: "", group: classification, form: "Classification: traj_rule", definition: "Rule that gave the class. Empty in version 1."}
+      - {name: traj_confidence, type: float32, unit: "", group: classification, form: "Classification: traj_confidence", definition: "Confidence of the class. Empty in version 1."}
+      - {name: ese_missed_10yr, type: bool, unit: "", group: classification, form: "Classification: ese_missed_10yr", definition: "Early stem exclusion not reached after 10 years. Empty in version 1."}
+      - {name: ese_missed_15yr, type: bool, unit: "", group: classification, form: "Classification: ese_missed_15yr", definition: "The same after 15 years. Empty in version 1."}
+
+      - {name: geometry, type: geometry, unit: "", group: geometry, form: "AIS Polygon: geometry", definition: "Outline of the patch, EPSG:5070 (CONUS Albers), as in the layer."}
+
+  runs:
+    description: One row per processing run. Every row of the other tables names its run.
+    key: [run_id]
+    columns:
+      - {name: run_id, type: string, unit: "", group: key, form: "Classification: run_id", definition: "Layer, two underscores, and a key of the settings."}
+      - {name: layer, type: string, unit: "", group: key, form: "", definition: "Patch layer the run read."}
+      - {name: block, type: string, unit: "", group: key, form: "", definition: "Block of the layer."}
+      - {name: model, type: string, unit: "", group: key, form: "", definition: "Pair model of the layer."}
+      - {name: patch_threshold, type: int32, unit: percent, group: patch layer, form: "", definition: "Probability a core cell of a patch needs."}
+      - {name: patch_grow, type: int32, unit: percent, group: patch layer, form: "", definition: "Probability a cell needs to join a patch."}
+      - {name: n_units, type: int32, unit: count, group: size, form: "", definition: "Quads in the run."}
+      - {name: n_patches, type: int32, unit: count, group: size, form: "", definition: "Patches in the run."}
+      - {name: n_patch_years, type: int32, unit: count, group: size, form: "", definition: "Rows of patch_years in the run."}
+      - {name: years, type: string, unit: "", group: size, form: "", definition: "Image years in the run, separated by commas."}
+      - {name: chm_source, type: string, unit: "", group: inputs, form: "Data & Provenance: source", definition: "Source of the height models."}
+      - {name: chm_models, type: string, unit: "", group: inputs, form: "Data & Provenance: chm_model_version", definition: "Checkpoints of the height models read, separated by commas."}
+      - {name: csdv_commit, type: string, unit: "", group: code, form: "Data & Provenance: code_commit", definition: "Commit of the CSDV code, with +dirty when files were changed."}
+      - {name: naipcrowns_version, type: string, unit: "", group: code, form: "Data & Provenance: product_version", definition: "Version of naipcrowns."}
+      - {name: naipcrowns_commit, type: string, unit: "", group: code, form: "", definition: "Commit of naipcrowns, with +dirty when files were changed. A run whose numbers are kept needs a tag."}
+      - {name: segmentation_key, type: string, unit: "", group: code, form: "", definition: "Key of the crown segmentation parameters."}
+      - {name: allometry_key, type: string, unit: "", group: code, form: "", definition: "Key of the crown allometry."}
+      - {name: k, type: string, unit: "", group: code, form: "", definition: "Scaling factor on the crown biomass. none in version 1."}
+      - {name: columns_version, type: int32, unit: "", group: code, form: "", definition: "Version of this column file."}
+      - {name: protocol_version, type: int32, unit: "", group: code, form: "Data & Provenance: protocol_version", definition: "Version of the per-polygon form the columns refer to."}
+      - {name: settings, type: string, unit: "", group: code, form: "", definition: "The run's settings as JSON: canopy threshold, ring distances, flag ratios."}
+      - {name: config_hash, type: string, unit: "", group: code, form: "Data & Provenance: config_hash", definition: "Short hash of settings and code versions. The last part of run_id."}
+      - {name: processed_at, type: timestamp, unit: "", group: code, form: "Data & Provenance: processed_at", definition: "When the run finished, UTC."}
+      - {name: note, type: string, unit: "", group: code, form: "", definition: "Free text about the run."}
