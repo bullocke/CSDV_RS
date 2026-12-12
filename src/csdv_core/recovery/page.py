@@ -211,7 +211,7 @@ def build_page(
     layer: str | None = None,
     title: str | None = None,
     min_zoom: int = 7,
-    tile_max_zoom: int = 12,
+    tile_max_zoom: int = 13,
     image_layers: Sequence[dict[str, Any]] | None = None,
     overwrite: bool = False,
 ) -> PageResult:

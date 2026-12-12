@@ -88,7 +88,7 @@ def release_cmd(
 )
 @click.option("--title", default=None, help="Title of the page.")
 @click.option(
-    "--tile-max-zoom", default=12, show_default=True, help="Deepest overview zoom."
+    "--tile-max-zoom", default=13, show_default=True, help="Deepest overview zoom."
 )
 @click.option("--overwrite", is_flag=True, help="Replace a page that exists.")
 def page_cmd(
