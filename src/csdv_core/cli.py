@@ -184,6 +184,12 @@ def _attach_pairmodel() -> None:
     main.add_command(_pair_cli, name="pair")
 
 
+def _attach_recovery() -> None:
+    from csdv_core.recovery.cli import recovery as _recovery_cli
+
+    main.add_command(_recovery_cli, name="recovery")
+
+
 # Attach now: imports are cheap (click + module-level imports only); heavy
 # imports (ee, torch, rasterio in segmentation) happen inside the command
 # bodies, not at import time.
@@ -203,6 +209,7 @@ _attach_view()
 _attach_label()
 _attach_audit()
 _attach_pairmodel()
+_attach_recovery()
 
 
 if __name__ == "__main__":

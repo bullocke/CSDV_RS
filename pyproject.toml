@@ -90,6 +90,7 @@ csdv_core = [
     "label/prompts/*.txt",
     "label/*.html",
     "grid/*.html",
+    "recovery/*.html",
 ]
 
 [tool.black]

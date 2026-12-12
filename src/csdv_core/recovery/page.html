@@ -1,0 +1,270 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Disturbance patches by year of change</title>
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+<style>
+  :root {
+    --ink: #1c2530; --muted: #5d6875; --line: #d5dae0; --surface: #ffffff;
+    --soft: #f3f5f7; --series: #2f6f4f; --accent: #0b6bcb;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --ink: #e8ecf0; --muted: #a3adb8; --line: #3a434d; --surface: #1b2128;
+      --soft: #252d36; --series: #6fc69a; --accent: #7db8f5;
+    }
+  }
+  html, body { height: 100%; margin: 0; }
+  body { font: 14px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; color: var(--ink); }
+  #map { position: absolute; inset: 0; background: #20262c; }
+  .box {
+    background: var(--surface); color: var(--ink); border: 1px solid var(--line);
+    border-radius: 8px; box-shadow: 0 2px 10px rgba(0, 0, 0, .25);
+  }
+  #legend { position: absolute; z-index: 800; top: 10px; left: 54px; padding: 10px 12px; max-width: 250px; }
+  #legend h1 { font-size: 15px; margin: 0 0 2px; }
+  #legend p { margin: 4px 0; color: var(--muted); font-size: 12px; }
+  #legend ul { list-style: none; margin: 6px 0 4px; padding: 0; }
+  #legend li { display: flex; align-items: center; gap: 8px; font-size: 13px; padding: 1px 0; }
+  #legend li span.count { margin-left: auto; color: var(--muted); font-variant-numeric: tabular-nums; }
+  .swatch { width: 16px; height: 12px; border-radius: 3px; border: 1px solid rgba(0, 0, 0, .35); flex: none; }
+  #state { font-size: 12px; color: var(--muted); margin-top: 6px; }
+  #panel {
+    position: absolute; z-index: 900; top: 10px; right: 10px; bottom: 10px; width: 390px;
+    overflow-y: auto; padding: 12px 14px; display: none;
+  }
+  #panel.open { display: block; }
+  #panel h2 { font-size: 15px; margin: 0 28px 2px 0; overflow-wrap: anywhere; }
+  #panel h3 { font-size: 13px; margin: 14px 0 4px; }
+  #panel p { margin: 4px 0; }
+  #panel .sub { color: var(--muted); font-size: 12.5px; }
+  #close {
+    position: absolute; top: 8px; right: 8px; border: 1px solid var(--line); background: var(--soft);
+    color: var(--ink); border-radius: 6px; width: 28px; height: 28px; cursor: pointer; font-size: 16px;
+  }
+  table { border-collapse: collapse; width: 100%; font-size: 12.5px; }
+  th, td { text-align: right; padding: 3px 5px; border-bottom: 1px solid var(--line); font-variant-numeric: tabular-nums; }
+  th:first-child, td:first-child { text-align: left; }
+  th { color: var(--muted); font-weight: 600; }
+  tr.loss td { background: var(--soft); }
+  .note { background: var(--soft); border-radius: 6px; padding: 6px 8px; font-size: 12.5px; margin: 8px 0; }
+  svg text { fill: var(--muted); font-size: 10.5px; }
+  svg .axis { stroke: var(--line); }
+  svg .line { stroke: var(--series); fill: none; stroke-width: 2; }
+  svg .dot { fill: var(--series); stroke: var(--surface); stroke-width: 1.5; }
+  svg .dot.flag { fill: var(--surface); stroke: var(--series); stroke-width: 2; }
+  svg .band { fill: var(--soft); }
+  svg .ref { stroke: var(--line); stroke-dasharray: 3 3; }
+  @media (max-width: 760px) {
+    #panel { top: auto; left: 6px; right: 6px; bottom: 6px; width: auto; max-height: 58%; }
+    #legend { max-width: 190px; padding: 8px 10px; }
+  }
+</style>
+</head>
+<body>
+<div id="map"></div>
+<div id="legend" class="box">
+  <h1 id="title">Disturbance patches</h1>
+  <p>Colour is the year of the first image that shows the loss. Where ground changed twice, the later year is on top.</p>
+  <ul id="years"></ul>
+  <p id="hint"></p>
+  <div id="state"></div>
+</div>
+<div id="panel" class="box" aria-live="polite">
+  <button id="close" title="Close" aria-label="Close">&times;</button>
+  <div id="record"></div>
+</div>
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script src="https://unpkg.com/flatgeobuf@3.36.0/dist/flatgeobuf-geojson.min.js"></script>
+<script>
+(async function () {
+  "use strict";
+  const P = await (await fetch("page.json")).json();
+  const colorOf = {};
+  P.years.forEach(y => { colorOf[y.year] = y.color; });
+  const esc = s => String(s == null ? "" : s).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+  const num = (v, d) => (v == null || Number.isNaN(Number(v))) ? "" : Number(v).toFixed(d == null ? 1 : d);
+
+  document.title = P.title;
+  document.getElementById("title").textContent = P.title;
+  document.getElementById("years").innerHTML = P.years.map(y =>
+    `<li><span class="swatch" style="background:${y.color}"></span>${y.label}` +
+    `<span class="count">${y.patches.toLocaleString()} patches</span></li>`).join("");
+  document.getElementById("hint").textContent =
+    `Zoom in to level ${P.vector_min_zoom} or closer to see single patches, then click one for its record. ` +
+    `${P.n_records.toLocaleString()} of ${P.n_patches.toLocaleString()} patches have a recovery record in release ${P.release || "none"}.`;
+
+  const map = L.map("map", { maxZoom: 19, zoomSnap: 0.5 });
+  const imagery = L.tileLayer(
+    "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}",
+    { maxZoom: 19, maxNativeZoom: 18, attribution: "Imagery: Esri, Maxar, Earthstar Geographics" }).addTo(map);
+  const streets = L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png",
+    { maxZoom: 19, attribution: "&copy; OpenStreetMap contributors" });
+  const blank = "data:image/gif;base64,R0lGODlhAQABAAAAACH5BAEKAAEALAAAAAABAAEAAAICTAEAOw==";
+  const bounds = L.latLngBounds([P.bounds[1], P.bounds[0]], [P.bounds[3], P.bounds[2]]);
+  const overview = L.tileLayer("t/{z}/{x}/{y}.png", {
+    minNativeZoom: P.tile_min_zoom, maxNativeZoom: P.tile_max_zoom, maxZoom: P.vector_min_zoom - 0.5,
+    bounds: bounds, errorTileUrl: blank, opacity: 0.9, className: "yeartiles"
+  }).addTo(map);
+  const base = { "Imagery": imagery, "Streets": streets };
+  const over = { "Year of change (overview)": overview };
+  (P.image_layers || []).forEach(layer => {
+    base[layer.label] = L.tileLayer(layer.url, { minNativeZoom: layer.min_zoom, maxNativeZoom: layer.max_zoom, maxZoom: 19, bounds: bounds, errorTileUrl: blank });
+  });
+
+  let selected = null;
+  const style = f => {
+    const on = selected && f.properties.patch_id === selected;
+    return {
+      color: on ? "#ffffff" : "#10151a", weight: on ? 3 : 0.8, opacity: 1,
+      fillColor: colorOf[f.properties.year_of_change] || "#888", fillOpacity: on ? 0.55 : 0.72
+    };
+  };
+  const patches = L.geoJSON(null, {
+    style: style,
+    onEachFeature: (f, layer) => layer.on("click", e => { L.DomEvent.stopPropagation(e); select(f); })
+  }).addTo(map);
+  over["Patches"] = patches;
+  L.control.layers(base, over, { collapsed: true }).addTo(map);
+  L.control.scale({ imperial: false }).addTo(map);
+
+  const params = new URLSearchParams(location.hash.replace(/^#/, ""));
+  const wanted = params.get("p");
+  if (params.get("ll")) {
+    const [lat, lon] = params.get("ll").split(",").map(Number);
+    map.setView([lat, lon], Number(params.get("z") || P.vector_min_zoom + 1));
+  } else {
+    map.fitBounds(bounds);
+  }
+
+  const state = document.getElementById("state");
+  let token = 0;
+  async function load() {
+    const mine = ++token;
+    if (map.getZoom() < P.vector_min_zoom) {
+      patches.clearLayers();
+      state.textContent = "";
+      return;
+    }
+    const b = map.getBounds();
+    const rect = { minX: b.getWest(), minY: b.getSouth(), maxX: b.getEast(), maxY: b.getNorth() };
+    state.textContent = "Reading patches of this window...";
+    const found = [];
+    try {
+      for await (const f of flatgeobuf.deserialize(P.outlines, rect)) {
+        if (mine !== token) return;
+        found.push(f);
+      }
+    } catch (error) {
+      state.textContent = "The patch outlines could not be read: " + error.message;
+      return;
+    }
+    if (mine !== token) return;
+    found.sort((a, c) => String(a.properties.date_b).localeCompare(String(c.properties.date_b)));
+    patches.clearLayers();
+    patches.addData(found);
+    state.textContent = found.length.toLocaleString() + " patches in this window";
+    if (wanted && !selected) {
+      const hit = found.find(f => f.properties.patch_id === wanted);
+      if (hit) select(hit);
+    }
+  }
+  map.on("moveend", () => {
+    load();
+    const c = map.getCenter();
+    const q = new URLSearchParams({ ll: c.lat.toFixed(5) + "," + c.lng.toFixed(5), z: String(map.getZoom()) });
+    if (selected) q.set("p", selected);
+    history.replaceState(null, "", "#" + q.toString());
+  });
+  load();
+
+  function chart(series, key, opts) {
+    const W = 350, H = 120, L0 = 34, R0 = 10, T0 = 10, B0 = 22;
+    const years = series.year, values = series[key];
+    const pts = years.map((y, i) => ({ y: y, v: values[i], flag: series.chm_flag[i] })).filter(p => p.v != null);
+    if (!pts.length) return "";
+    const x0 = Math.min(...years), x1 = Math.max(...years, x0 + 1);
+    const top = opts.max || Math.max(...pts.map(p => p.v)) * 1.15 || 1;
+    const X = y => L0 + (W - L0 - R0) * (y - x0) / (x1 - x0);
+    const Y = v => T0 + (H - T0 - B0) * (1 - Math.min(v, top) / top);
+    let s = `<svg viewBox="0 0 ${W} ${H}" width="100%" role="img" aria-label="${esc(opts.label)}">`;
+    if (opts.loss) s += `<rect class="band" x="${X(opts.loss[0])}" y="${T0}" width="${Math.max(X(opts.loss[1]) - X(opts.loss[0]), 2)}" height="${H - T0 - B0}"><title>Interval of the loss</title></rect>`;
+    s += `<line class="axis" x1="${L0}" y1="${H - B0}" x2="${W - R0}" y2="${H - B0}"/>`;
+    [0, top / 2, top].forEach(v => {
+      s += `<text x="${L0 - 5}" y="${Y(v) + 3.5}" text-anchor="end">${v.toFixed(opts.digits)}</text>`;
+    });
+    if (opts.ref != null) s += `<line class="ref" x1="${L0}" y1="${Y(opts.ref)}" x2="${W - R0}" y2="${Y(opts.ref)}"/>`;
+    years.forEach(y => { s += `<text x="${X(y)}" y="${H - 7}" text-anchor="middle">${"'" + String(y).slice(2)}</text>`; });
+    s += `<polyline class="line" points="${pts.map(p => X(p.y) + "," + Y(p.v)).join(" ")}"/>`;
+    pts.forEach(p => {
+      const low = p.flag === "low";
+      s += `<circle class="dot${low ? " flag" : ""}" cx="${X(p.y)}" cy="${Y(p.v)}" r="4.5">` +
+        `<title>${p.y}: ${p.v.toFixed(opts.tip == null ? opts.digits : opts.tip)} ${opts.unit}${low ? " (height model flagged low)" : ""}</title></circle>`;
+    });
+    return s + "</svg>";
+  }
+
+  function select(f) {
+    const p = f.properties;
+    selected = p.patch_id;
+    patches.setStyle(style);
+    let h = `<h2>${esc(p.patch_id)}</h2>`;
+    h += `<p class="sub">Loss between the images of ${esc(p.date_a)} and ${esc(p.date_b)}</p>`;
+    h += `<table><tbody>`;
+    h += `<tr><td>Cause the model names (provisional)</td><td>${esc(p.cause)}, ${num(100 * p.cause_share, 0)}% of core cells</td></tr>`;
+    h += `<tr><td>Mean probability of loss</td><td>${num(p.mean_percent, 0)}%</td></tr>`;
+    h += `<tr><td>Area</td><td>${num(p.area_ha, 2)} ha</td></tr>`;
+    h += `<tr><td>Class</td><td>${esc(p.change_class)}</td></tr>`;
+    h += `</tbody></table>`;
+    if (!p.has_record) {
+      h += `<div class="note">No recovery record for this patch in release ${esc(P.release || "none")}. Its quad has not been processed yet.</div>`;
+      show(h);
+      return;
+    }
+    const s = JSON.parse(p.series);
+    const yr = v => v == null ? "none" : v;
+    h += `<h3>Before, after and now</h3>`;
+    h += `<table><thead><tr><th></th><th>Before (${yr(p.pre_year)})</th><th>After (${yr(p.post_year)})</th><th>Latest (${yr(p.last_year)})</th></tr></thead><tbody>`;
+    h += `<tr><td>Mean height (m)</td><td>${num(p.pre_chm_mean)}</td><td>${num(p.post_chm_mean)}</td><td>${num(p.last_chm_mean)}</td></tr>`;
+    h += `<tr><td>Height as a share of forest beside</td><td>${num(p.pre_rel_height, 2)}</td><td>${num(p.post_rel_height, 2)}</td><td>${num(p.last_rel_height, 2)}</td></tr>`;
+    h += `<tr><td>Canopy cover</td><td>${num(p.pre_crown_fraction, 2)}</td><td>${num(p.post_crown_fraction, 2)}</td><td>${num(p.last_crown_fraction, 2)}</td></tr>`;
+    h += `<tr><td>Raw crown biomass (Mg/ha)</td><td>${num(p.pre_agb_mg_ha, 0)}</td><td>${num(p.post_agb_mg_ha, 0)}</td><td>${num(p.last_agb_mg_ha, 0)}</td></tr>`;
+    h += `</tbody></table>`;
+    h += `<h3>Recovery</h3><table><tbody>`;
+    h += `<tr><td>Canopy lost (share of canopy pixels)</td><td>${num(p.canopy_loss_frac, 2)}</td></tr>`;
+    h += `<tr><td>Of the lost canopy, canopy again at the latest year</td><td>${num(p.newgap_cover_last, 2)}</td></tr>`;
+    h += `<tr><td>Years from the after image to the latest</td><td>${num(p.years_since_dist_last, 0)}</td></tr>`;
+    h += `</tbody></table>`;
+    if (p.repeat_share > 0) h += `<div class="note">A later loss covers ${num(100 * p.repeat_share, 0)}% of this patch (after ${esc(p.repeat_date_a)}). From then on the record mixes two losses.</div>`;
+    if (p.n_years_low > 0) h += `<div class="note">The height model is flagged low in ${p.n_years_low} of ${p.n_years} years (open circles). Those years are not used as before, after or latest.</div>`;
+    const loss = [Number(String(p.date_a).slice(0, 4)), Number(String(p.date_b).slice(0, 4))];
+    h += `<h3>Height as a share of unchanged forest beside the patch</h3>`;
+    h += chart(s, "rel_height", { label: "Relative height by year", max: 1.4, ref: 1, digits: 1, tip: 2, unit: "of the forest beside", loss: loss });
+    h += `<h3>Mean height (m)</h3>`;
+    h += chart(s, "chm_mean", { label: "Mean height by year", digits: 0, tip: 1, unit: "m", loss: loss });
+    h += `<p class="sub">Grey band: the interval of the loss. Mean height moves with the flight as well as with the forest, so the relative height above is the safer reading.</p>`;
+    h += `<h3>Every image year</h3><table><thead><tr><th>Year</th><th>Height</th><th>Relative</th><th>Cover</th><th>Biomass</th><th>Crowns</th></tr></thead><tbody>`;
+    s.year.forEach((y, i) => {
+      const inLoss = s.role[i] === "pre" || s.role[i] === "post";
+      h += `<tr class="${inLoss ? "loss" : ""}"><td>${y} ${esc(s.role[i])}${s.chm_flag[i] === "low" ? " (low)" : ""}</td><td>${num(s.chm_mean[i])}</td><td>${num(s.rel_height[i], 2)}</td><td>${num(s.crown_fraction[i], 2)}</td><td>${num(s.agb_mg_ha[i], 0)}</td><td>${s.crown_count[i] == null ? "" : s.crown_count[i]}</td></tr>`;
+    });
+    h += `</tbody></table>`;
+    h += `<p class="sub">Biomass is raw crown biomass without a scaling factor and is provisional. Run ${esc(p.run_id)}.</p>`;
+    show(h);
+  }
+  function show(html) {
+    document.getElementById("record").innerHTML = html;
+    document.getElementById("panel").classList.add("open");
+    document.getElementById("panel").scrollTop = 0;
+  }
+  document.getElementById("close").addEventListener("click", () => {
+    document.getElementById("panel").classList.remove("open");
+    selected = null;
+    patches.setStyle(style);
+  });
+})();
+</script>
+</body>
+</html>

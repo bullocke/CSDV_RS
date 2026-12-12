@@ -263,3 +263,137 @@ def test_every_column_is_defined() -> None:
     frame = schema.columns_frame()
     assert (frame["definition"].str.len() > 10).all()
     assert set(frame["table"]) == set(schema.TABLES)
+
+
+def _run_folder(store, tmp_path: Path) -> tuple[Path, gpd.GeoDataFrame]:
+    """A run folder of the synthetic unit, and its patch layer in EPSG:5070."""
+    raw_years, raw_patches, _ = _records(store)
+    layer = _patches().to_crs(5070)
+    layer["cause"] = "harvest"
+    layer["cause_share"] = 1.0
+    layer["mean_percent"] = 80.0
+    layer["change_class"] = "clear"
+    layer["unit"] = UNIT
+    repeats = tables.repeat_table(layer)
+    run_id = "blk__m__abcd1234"
+    years = tables.patch_years_table(
+        raw_years, raw_patches, layer, repeats, layer="blk__m", unit=UNIT, run_id=run_id
+    )
+    patches = tables.patches_table(
+        years, raw_patches, layer, repeats, layer="blk__m", block="blk", run_id=run_id
+    )
+    run_dir = tmp_path / "runs" / run_id
+    tables.write_unit(run_dir, UNIT, years, patches)
+    tables.runs_row(
+        run_id=run_id,
+        layer="blk__m",
+        block="blk",
+        model="m",
+        patch_threshold=90,
+        patch_grow=50,
+        units=[UNIT],
+        n_patches=len(patches),
+        n_patch_years=len(years),
+        years=YEARS,
+        chm_source="test",
+        chm_models=["m.pt"],
+        versions={"k": "none"},
+        settings=MetricSettings().as_dict(),
+    ).to_parquet(run_dir / "runs.parquet", index=False)
+    return run_dir, layer
+
+
+def test_release_is_written_once_and_reads_with_sql(store, tmp_path: Path) -> None:
+    import duckdb
+
+    from csdv_core.recovery.release import build_release, example_queries
+
+    run_dir, _ = _run_folder(store, tmp_path)
+    result = build_release([run_dir], tmp_path / "releases", "r_test", note="A test.")
+    assert (result.n_patches, result.n_patch_years, result.n_units) == (2, 10, 1)
+    names = {p.name for p in result.path.iterdir()}
+    assert names == {
+        "patches.parquet",
+        "patch_years.parquet",
+        "runs.parquet",
+        "columns.csv",
+        "README.md",
+        "release.json",
+    }
+    for _, sql in example_queries(str(result.path)):
+        duckdb.sql(sql.rstrip(";")).fetchall()
+    assert "A test." in (result.path / "README.md").read_text()
+    with pytest.raises(FileExistsError):
+        build_release([run_dir], tmp_path / "releases", "r_test")
+
+
+def test_page_has_outlines_tiles_and_records(store, tmp_path: Path) -> None:
+    from csdv_core.recovery.page import build_page, year_colors
+    from csdv_core.recovery.release import build_release
+
+    run_dir, layer = _run_folder(store, tmp_path)
+    layer_path = tmp_path / "patches.gpkg"
+    layer.to_file(layer_path, driver="GPKG")
+    release = build_release([run_dir], tmp_path / "releases", "r_test")
+    result = build_page(
+        layer_path,
+        tmp_path / "page",
+        release_dir=release.path,
+        min_zoom=10,
+        tile_max_zoom=12,
+    )
+    assert (result.n_patches, result.n_records) == (2, 2)
+    assert result.n_tiles >= 3
+    page = json.loads((result.path / "page.json").read_text())
+    assert [y["year"] for y in page["years"]] == [2016, 2020]
+    assert page["vector_min_zoom"] == 13
+    outlines = gpd.read_file(result.path / "patches.fgb")
+    assert outlines.crs.to_epsg() == 4326
+    series = json.loads(outlines.set_index("patch_id").loc["a", "series"])
+    assert series["year"] == list(YEARS)
+    assert series["role"][1:3] == ["pre", "post"]
+    assert (result.path / "index.html").exists()
+    colors = year_colors([2014, 2016, 2025])
+    assert len(set(colors.values())) == 3
+    with pytest.raises(FileExistsError):
+        build_page(layer_path, tmp_path / "page")
+
+
+def test_server_answers_byte_ranges(tmp_path: Path) -> None:
+    import threading
+    import urllib.request
+
+    from csdv_core.recovery.serve import make_server
+
+    (tmp_path / "data.bin").write_bytes(bytes(range(200)))
+    server = make_server(tmp_path)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        url = f"http://127.0.0.1:{server.server_address[1]}/data.bin"
+        request = urllib.request.Request(url, headers={"Range": "bytes=10-19"})
+        with urllib.request.urlopen(request, timeout=10) as response:
+            assert response.status == 206
+            assert response.headers["Content-Range"] == "bytes 10-19/200"
+            assert response.read() == bytes(range(10, 20))
+        request = urllib.request.Request(url, headers={"Range": "bytes=-5"})
+        with urllib.request.urlopen(request, timeout=10) as response:
+            assert response.read() == bytes(range(195, 200))
+        with urllib.request.urlopen(url, timeout=10) as response:
+            assert response.status == 200 and len(response.read()) == 200
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
+def test_recovery_commands_are_attached() -> None:
+    from click.testing import CliRunner
+
+    from csdv_core.cli import main
+
+    result = CliRunner().invoke(main, ["recovery", "--help"])
+    assert result.exit_code == 0
+    for name in ("release", "page", "serve", "columns"):
+        assert name in result.output
+    listed = CliRunner().invoke(main, ["recovery", "columns", "--table", "runs"])
+    assert "runs.run_id" in listed.output
