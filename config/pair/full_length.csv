@@ -1,0 +1,30 @@
+# The seed test at one training length (ROADMAP.md, phase 4, step 2f). The
+# six models of the seed test were stopped by the early stop at epochs 25, 15,
+# 12, 21, 20 and 40 of 40, on a detection score that does not see the cause.
+# Between the kept epoch and the last epoch of one training the cause of a
+# place moved as far as it does between seeds, so the seed test measured the
+# seed and the stopping rule together.
+#
+# Each run here is one of those trainings taken to epoch 40, where the
+# learning rate of the schedule reaches zero, and kept at that epoch. The run
+# RUN_e40 goes on from last.pt of RUN (scripts/chpc/full_length.sh copies it
+# into the new run folder), so only the epochs that are missing are trained:
+# 7, 17 and 20 for the three seeds of working model 1, 11 for wind_b_s0 and
+# 12 for wind_c_s0. --patience 40 switches the early stop off. Without a
+# last.pt of RUN the run trains from the first epoch. wind_c_s1 ran to epoch
+# 40 and kept it, so it is the sixth model of the set as it is.
+#
+# The "rescore" rows score the three seeds of working model 1 on the test
+# chips of merged_wind, which are the chips the wind runs are scored on.
+#
+# Submit and map twelve quads of Indiana with scripts/chpc/full_length.sh,
+# pull with scripts/chpc/full_length_pull.sh.
+run,kind,labels,dates,unit,seed,model,batch,notes,train_args
+reserved_norejsf_s0_e40,score,merged_r2_norej,2,q4412328,0,,yes,Working model 1 seed 0 at epoch 40,--hold-role test --run-draws stable_forest=0.15 --patience 40
+reserved_norejsf_s1_e40,score,merged_r2_norej,2,q4412328,1,,yes,Working model 1 seed 1 at epoch 40,--hold-role test --run-draws stable_forest=0.15 --patience 40
+reserved_norejsf_s2_e40,score,merged_r2_norej,2,q4412328,2,,yes,Working model 1 seed 2 at epoch 40,--hold-role test --run-draws stable_forest=0.15 --patience 40
+wind_b_s0_e40,score,merged_wind,2,q4412328,0,,yes,wind_b_s0 at epoch 40,--hold-role test --run-draws stable_forest=0.15 --exclude-runs wind_pilot --patience 40
+wind_c_s0_e40,score,merged_wind,2,q4412328,0,,yes,wind_c_s0 at epoch 40,--hold-role test --run-draws stable_forest=0.15 --patience 40
+working_s0_e40_on_wind,rescore,merged_wind,2,q4412328,0,reserved_norejsf_s0_e40,yes,Seed 0 of working model 1 at epoch 40 on the test chips of the wind pilot,
+working_s1_e40_on_wind,rescore,merged_wind,2,q4412328,1,reserved_norejsf_s1_e40,yes,Seed 1 of working model 1 at epoch 40 on the test chips of the wind pilot,
+working_s2_e40_on_wind,rescore,merged_wind,2,q4412328,2,reserved_norejsf_s2_e40,yes,Seed 2 of working model 1 at epoch 40 on the test chips of the wind pilot,

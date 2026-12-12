@@ -1,0 +1,24 @@
+# Twelve of the 80 quads of the Southern Indiana block, for tests that map
+# the same ground with several pair models (scripts/chpc/full_length.sh).
+# The seed test mapped all 80 quads with every model. These twelve hold what
+# its reading rested on: the blowdown of the tornado of 16 May 2025, 97 of
+# the 106 recorded harvest units, the ElkinsvilleNE reference polygons, and
+# 17 of the 30 places of the cause read (7 of the 15 read as wind, 6 of the
+# 7 read as harvest).
+#
+# Every quad has a finished run and a default map, so no queue submits this
+# file: it is for `scripts/chpc/region.sh variant` and `patches`. Columns as
+# in conus_pilot.csv.
+label,lon,lat,buffer_km,cell,notes
+IN_check_blowdown_W,,,,q3908655,Blowdown of 16 May 2025 (west part) and two places read as harvest
+IN_check_blowdown_E,,,,q3908656,Blowdown of 16 May 2025 (east part) with one place read as wind and one as another cause
+IN_check_item29,,,,q3908651,Slight loss on a striped longitude away from the storm (item 29 of the read)
+IN_check_harvest_1,,,,q3808643,69 recorded harvest units
+IN_check_harvest_2,,,,q3808644,28 recorded harvest units and one place left undecided
+IN_check_elkinsville,,,,q3908662,ElkinsvilleNE reference polygons and one place read as harvest
+IN_check_read_1,,,,q3808610,One place read as wind and one as harvest
+IN_check_read_2,,,,q3908661,Two places read as wind
+IN_check_read_3,,,,q3808635,One place read as wind and one as no loss
+IN_check_read_4,,,,q3808632,One place read as harvest and one as no loss
+IN_check_centre,,,,q3908654,Centre quad of the block and one place read as wind
+IN_check_read_5,,,,q3808624,One place read as harvest
