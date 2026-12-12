@@ -93,6 +93,22 @@ RUNS="$HOME_DIR/runs"
 BIOMES="${CSDV_BIOME_LAYER:-$HOME_DIR/biomes/resolve_biomes_conus.parquet}"
 WEB="${CSDV_RECOVERY_PAGE_DIR:-${CSDV_PUBLIC_HTML:?set CSDV_PUBLIC_HTML or CSDV_RECOVERY_PAGE_DIR in scripts/chpc/env.sh}/csdv_recovery}"
 
+# The crown and biomass code comes from naipcrowns, a sibling clone installed
+# into the environment. Stop before anything is submitted when it is missing,
+# or older than the biome and allometry modules the records are made with.
+if ! python -c "import naipcrowns.national.biomes, naipcrowns.national.agbpass" 2>/dev/null; then
+    cat >&2 <<EOF
+ERROR: the active environment (${CSDV_ENV:-unknown}) has no naipcrowns package
+with the modules national.biomes and national.agbpass. Install a clone of
+https://github.com/bullocke/naip-crowns that holds them (in December 2026
+they are not yet on its main branch), from the activated environment:
+  python -m pip install --no-deps --no-build-isolation -e <clone>
+The run ID holds the commit of that clone, so use one that stays on one
+commit while a block runs (a detached worktree does this).
+EOF
+    exit 1
+fi
+
 # The run ID and the quads that are not done, from the code as it is now.
 UNITS_ARGS=(--patches "$LAYER" --block "$FOLDER" --store "$STORE" --runs "$RUNS")
 [[ -n "$ONLY" ]] && UNITS_ARGS+=(--only "$ONLY")
