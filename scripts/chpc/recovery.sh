@@ -94,14 +94,20 @@ BIOMES="${CSDV_BIOME_LAYER:-$HOME_DIR/biomes/resolve_biomes_conus.parquet}"
 WEB="${CSDV_RECOVERY_PAGE_DIR:-${CSDV_PUBLIC_HTML:?set CSDV_PUBLIC_HTML or CSDV_RECOVERY_PAGE_DIR in scripts/chpc/env.sh}/csdv_recovery}"
 
 # The crown and biomass code comes from naipcrowns, a sibling clone installed
-# into the environment. Stop before anything is submitted when it is missing,
-# or older than the biome and allometry modules the records are made with.
-if ! python -c "import naipcrowns.national.biomes, naipcrowns.national.agbpass" 2>/dev/null; then
+# into the environment. Stop before anything is submitted when this shell's
+# python cannot import the biome and allometry modules the records are made
+# with, and show which python that is and what it said.
+if ! IMPORT_ERR="$(python -c "import naipcrowns.national.biomes, naipcrowns.national.agbpass" 2>&1)"; then
     cat >&2 <<EOF
-ERROR: the active environment (${CSDV_ENV:-unknown}) has no naipcrowns package
-with the modules national.biomes and national.agbpass. Install a clone of
-https://github.com/bullocke/naip-crowns that holds them (in December 2026
-they are not yet on its main branch), from the activated environment:
+ERROR: this shell's python cannot import naipcrowns.national.biomes and
+naipcrowns.national.agbpass.
+  python: $(command -v python || echo "none on PATH")
+  error:  $(tail -n 1 <<<"$IMPORT_ERR")
+If that python is not the one of the environment ${CSDV_ENV:-of env.sh}, run
+activate_csdv in this shell first. If the package is missing or has no such
+modules (in December 2026 they are not yet on the main branch of
+https://github.com/bullocke/naip-crowns), install a clone that holds them
+from the activated environment:
   python -m pip install --no-deps --no-build-isolation -e <clone>
 The run ID holds the commit of that clone, so use one that stays on one
 commit while a block runs (a detached worktree does this).
