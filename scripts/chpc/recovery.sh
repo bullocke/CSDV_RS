@@ -95,17 +95,27 @@ WEB="${CSDV_RECOVERY_PAGE_DIR:-${CSDV_PUBLIC_HTML:?set CSDV_PUBLIC_HTML or CSDV_
 
 # The crown and biomass code comes from naipcrowns, a sibling clone installed
 # into the environment. Stop before anything is submitted when this shell's
-# python cannot import the biome and allometry modules the records are made
-# with, and show which python that is and what it said.
-if ! IMPORT_ERR="$(python -c "import naipcrowns.national.biomes, naipcrowns.national.agbpass" 2>&1)"; then
+# python cannot import what the fetch, compute and closing jobs import, and
+# show which python that is and what it said.
+NEEDS="numba, scipy.ndimage, skimage, rasterio, pyogrio, pyarrow.parquet"
+NEEDS+=", geopandas, shapely, PIL, matplotlib, yaml, naipcrowns.segment"
+NEEDS+=", naipcrowns.tiles, naipcrowns.agb, naipcrowns.national.biomes"
+NEEDS+=", naipcrowns.national.agbpass, csdv_core.recovery.run"
+NEEDS+=", csdv_core.recovery.crowns, csdv_core.recovery.release"
+NEEDS+=", csdv_core.recovery.page"
+if ! IMPORT_ERR="$(python -c "import $NEEDS" 2>&1)"; then
     cat >&2 <<EOF
-ERROR: this shell's python cannot import naipcrowns.national.biomes and
-naipcrowns.national.agbpass.
+ERROR: this shell's python cannot import what the recovery records need
+(the packages of environment.yml, and naipcrowns with its modules
+national.biomes and national.agbpass).
   python: $(command -v python || echo "none on PATH")
   error:  $(tail -n 1 <<<"$IMPORT_ERR")
 If that python is not the one of the environment ${CSDV_ENV:-of env.sh}, run
-activate_csdv in this shell first. If the package is missing or has no such
-modules (in December 2026 they are not yet on the main branch of
+activate_csdv in this shell first. If the error names a package of
+environment.yml, the environment is older than that file: add the package
+with mamba (mamba install -n ${CSDV_ENV:-ENV} --freeze-installed NAME), not
+with pip. If naipcrowns is missing or has no such modules (in December 2026
+they are not yet on the main branch of
 https://github.com/bullocke/naip-crowns), install a clone that holds them
 from the activated environment:
   python -m pip install --no-deps --no-build-isolation -e <clone>
