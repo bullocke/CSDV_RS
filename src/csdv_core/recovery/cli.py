@@ -329,7 +329,16 @@ def collect_cmd(
 
     _setup_logging()
     spec = _spec(layer_path, block, None, runs_root)
-    got = collect_step(spec, run_id, note=note)
+    try:
+        got = collect_step(spec, run_id, note=note)
+    except FileNotFoundError as error:
+        raise click.ClickException(
+            f"{error}. No quad of this run has its records, so there is nothing to "
+            "close. The compute tasks failed, or were cancelled because a job they "
+            "waited for failed: see `scripts/chpc/recovery.sh status` and the logs "
+            "of the fetch, biome and compute jobs. The same `run` command takes up "
+            "what is left."
+        ) from error
     click.echo(
         f"{run_id}: {len(got.units_done)} units done, {len(got.units_missing)} missing, "
         f"{got.n_patches} patches, {got.n_patch_years} patch years"

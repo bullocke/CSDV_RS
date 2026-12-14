@@ -147,9 +147,10 @@ if [[ "$STEP" == status ]]; then
     echo
     echo "== Tasks that did not end well in the last 3 days"
     sacct -u "$USER" -S "$(date -d '3 days ago' +%F)" -X -n \
-        --state=FAILED,TIMEOUT,OUT_OF_MEMORY,NODE_FAIL \
+        --state=FAILED,TIMEOUT,OUT_OF_MEMORY,NODE_FAIL,CANCELLED \
         -o "JobID%20,JobName%22,State%14,Elapsed%10" 2>/dev/null |
         grep -E "csdv_r(fetch|comp|close|biomes)" | tail -n 12 || echo "  none"
+    echo "A cancelled compute task waited for a fetch or biome job that failed."
     echo "A task's log: $CSDV_LOG_DIR/<job name>-<job>_<task>.out"
     echo
     echo "== Sizes"
