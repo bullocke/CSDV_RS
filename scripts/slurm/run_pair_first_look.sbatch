@@ -179,6 +179,30 @@ WORKERS=$((${SLURM_CPUS_PER_TASK:-8} - 1))
 CHIPS="$LABEL_DIR/chips"
 
 if [[ " $STAGES " == *" train "* ]]; then
+    # A run that the early stop ended under the earlier rule would be trained
+    # on to the end of the schedule and its best.pt replaced. That must be
+    # asked for: with CSDV_PAIR_KEEP set, or in a copy of the run folder.
+    if [[ -z "${CSDV_PAIR_KEEP:-}" && -f "$RUN_DIR/last.pt" ]]; then
+        python - "$RUN_DIR" <<'PY'
+import sys
+from pathlib import Path
+
+import torch
+
+run = Path(sys.argv[1])
+last = torch.load(run / "last.pt", map_location="cpu", weights_only=False)
+epoch, best = int(last["epoch"]), int(last["best_epoch"])
+planned, patience = int(last["config"]["epochs"]), int(last["config"]["patience"])
+if epoch < planned and epoch - best >= patience:
+    sys.exit(
+        f"ERROR: {run.name} was ended by the early stop at epoch {epoch} "
+        f"(best epoch {best}). This job would train it on to epoch {planned} "
+        "and replace its best.pt. Set CSDV_PAIR_KEEP=best to leave the model "
+        "as it is, CSDV_PAIR_KEEP=last to continue it in place, or continue "
+        "a copy (scripts/chpc/full_length.sh)."
+    )
+PY
+    fi
     # The chips are read thousands of times, so they go to node scratch.
     STARTED=$SECONDS
     stage_in "$LABEL_DIR/chips" "$NODE_SCRATCH/chips"
