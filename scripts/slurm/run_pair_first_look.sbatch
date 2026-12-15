@@ -59,16 +59,20 @@
 #                        not train on the unit.
 #   CSDV_PAIR_TRAIN_ARGS Further options for `csdv pair train`, for example
 #                        "--dates 3 --seed 1".
-#   CSDV_PAIR_KEEP       "best" (default) leaves best.pt as training wrote it:
-#                        the epoch with the best validation score. "last"
-#                        puts the state of the last epoch there after
-#                        training, so that the score, the map and every later
+#   CSDV_PAIR_KEEP       "last" (default since 2026-12-15) trains the whole
+#                        schedule and puts the state of the last epoch into
+#                        best.pt, so that the score, the map and every later
 #                        step use the model at the end of the schedule. The
-#                        epoch with the best score stays as best_val.pt, and
-#                        kept.json names both epochs. The job fails when the
-#                        last epoch is not the last of the schedule, so pass
-#                        "--patience N" with N the number of epochs
-#                        (config/pair/full_length.csv).
+#                        early stop is switched off for it (--patience 1000,
+#                        unless the train arguments name a patience). The
+#                        epoch with the best validation score stays as
+#                        best_val.pt, and kept.json names both epochs. The
+#                        job fails when training ends before the last epoch
+#                        of the schedule. "best" is the rule before that
+#                        date: the early stop runs, and best.pt is the epoch
+#                        with the best validation score. Trainings stopped
+#                        that way differed in their cause more than seeds
+#                        do (test T4 of the cause training).
 #   CSDV_PAIR_PREDICT_ARGS  Further options for `csdv pair predict`, for
 #                        example "--skip-pairs".
 #   CSDV_LABEL_RUN_TAG   Run tag of the disturbance runs. Default "default".
@@ -101,6 +105,15 @@ RUN_DIR="$CSDV_RESULTS_ROOT/pairmodel/$RUN_NAME"
 CHECKPOINT="${CSDV_PAIR_CHECKPOINT:-$RUN_DIR/best.pt}"
 EXPORT="$CSDV_EXPORT_DIR/pairmodel/$RUN_NAME"
 read -r -a TRAIN_ARGS <<<"${CSDV_PAIR_TRAIN_ARGS:-}"
+KEEP="${CSDV_PAIR_KEEP:-last}"
+if [[ "$KEEP" != "last" && "$KEEP" != "best" ]]; then
+    echo "ERROR: CSDV_PAIR_KEEP must be last or best, not $KEEP" >&2
+    exit 2
+fi
+# The whole schedule: no early stop unless the arguments set a patience.
+if [[ "$KEEP" == "last" && " ${TRAIN_ARGS[*]-} " != *" --patience "* ]]; then
+    TRAIN_ARGS+=(--patience 1000)
+fi
 read -r -a PREDICT_ARGS <<<"${CSDV_PAIR_PREDICT_ARGS:-}"
 
 echo "host=$(hostname) job=${SLURM_JOB_ID:-none} started=$(date -Is)"
@@ -166,6 +179,30 @@ WORKERS=$((${SLURM_CPUS_PER_TASK:-8} - 1))
 CHIPS="$LABEL_DIR/chips"
 
 if [[ " $STAGES " == *" train "* ]]; then
+    # A run that the early stop ended under the earlier rule would be trained
+    # on to the end of the schedule and its best.pt replaced. That must be
+    # asked for: with CSDV_PAIR_KEEP set, or in a copy of the run folder.
+    if [[ -z "${CSDV_PAIR_KEEP:-}" && -f "$RUN_DIR/last.pt" ]]; then
+        python - "$RUN_DIR" <<'PY'
+import sys
+from pathlib import Path
+
+import torch
+
+run = Path(sys.argv[1])
+last = torch.load(run / "last.pt", map_location="cpu", weights_only=False)
+epoch, best = int(last["epoch"]), int(last["best_epoch"])
+planned, patience = int(last["config"]["epochs"]), int(last["config"]["patience"])
+if epoch < planned and epoch - best >= patience:
+    sys.exit(
+        f"ERROR: {run.name} was ended by the early stop at epoch {epoch} "
+        f"(best epoch {best}). This job would train it on to epoch {planned} "
+        "and replace its best.pt. Set CSDV_PAIR_KEEP=best to leave the model "
+        "as it is, CSDV_PAIR_KEEP=last to continue it in place, or continue "
+        "a copy (scripts/chpc/full_length.sh)."
+    )
+PY
+    fi
     # The chips are read thousands of times, so they go to node scratch.
     STARTED=$SECONDS
     stage_in "$LABEL_DIR/chips" "$NODE_SCRATCH/chips"
@@ -192,7 +229,7 @@ if [[ " $STAGES " == *" train "* ]]; then
         ${CACHE_ARGS[@]+"${CACHE_ARGS[@]}"} \
         ${SIZE[@]+"${SIZE[@]}"} ${TRAIN_ARGS[@]+"${TRAIN_ARGS[@]}"}
     [[ "$CACHE" != "none" ]] && du -sh "$CACHE"
-    if [[ "${CSDV_PAIR_KEEP:-best}" == "last" ]]; then
+    if [[ "$KEEP" == "last" ]]; then
         python - "$RUN_DIR" <<'PY'
 import json
 import sys
@@ -206,8 +243,8 @@ planned = int(last["config"]["epochs"])
 if int(last["epoch"]) != planned:
     sys.exit(
         f"ERROR: training ended at epoch {last['epoch']} of {planned}. "
-        "CSDV_PAIR_KEEP=last needs the whole schedule: pass --patience "
-        f"{planned} in the train arguments."
+        "CSDV_PAIR_KEEP=last needs the whole schedule: take --patience "
+        "out of the train arguments, or set CSDV_PAIR_KEEP=best."
     )
 for key in ("optimiser", "scheduler", "scaler"):
     last.pop(key, None)
