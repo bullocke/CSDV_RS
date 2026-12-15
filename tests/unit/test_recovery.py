@@ -18,6 +18,7 @@ from csdv_core.recovery import schema, tables
 from csdv_core.recovery.fetch import read_heights, year_path
 from csdv_core.recovery.grid import CELL_M, CELL_PX, GSD, box_window, unit_grid
 from csdv_core.recovery.metrics import MetricSettings, unit_records
+from csdv_core.recovery.version import run_key
 
 EPSG = 26916
 UNIT = "q3908662"
@@ -227,9 +228,9 @@ def test_tables_have_the_listed_columns(store, tmp_path: Path) -> None:
 
 def test_runs_row_and_key() -> None:
     settings = MetricSettings().as_dict()
-    key = tables.run_key(settings, {"naipcrowns_version": "0.3.0"})
+    key = run_key(settings, {"naipcrowns_version": "0.3.0"})
     assert len(key) == 8
-    assert key != tables.run_key(
+    assert key != run_key(
         {**settings, "forest_m": 6.0}, {"naipcrowns_version": "0.3.0"}
     )
     row = tables.runs_row(
@@ -250,6 +251,55 @@ def test_runs_row_and_key() -> None:
     )
     assert list(row.columns) == schema.column_names("runs")
     assert row.loc[0, "config_hash"] == key
+
+
+def test_key_follows_the_code_that_counts_and_not_the_commit() -> None:
+    settings = MetricSettings().as_dict()
+    versions = {"csdv_sources": "a", "csdv_commit": "1", "naipcrowns_commit": "2"}
+    key = run_key(settings, versions)
+    assert key == run_key(settings, {**versions, "csdv_commit": "3+dirty"})
+    assert key != run_key(settings, {**versions, "csdv_sources": "b"})
+
+
+def test_every_module_behind_the_records_is_counted() -> None:
+    """A module that the run imports is in the key or is named as not counted."""
+    import ast
+    from importlib import resources
+
+    from csdv_core.recovery import version
+
+    def names_in(text: str) -> set[str]:
+        out: set[str] = set()
+        for node in ast.walk(ast.parse(text)):
+            if isinstance(node, ast.Import):
+                out |= {a.name for a in node.names}
+            elif isinstance(node, ast.ImportFrom) and node.module:
+                assert node.level == 0, "a relative import hides a module here"
+                out |= {node.module} | {f"{node.module}.{a.name}" for a in node.names}
+        return {n for n in out if n.split(".")[0] in ("csdv_core", "naipcrowns")}
+
+    seen: dict[str, str] = {}
+    todo = ["csdv_core.recovery.run"]
+    while todo:
+        name = todo.pop()
+        package, _, rest = name.partition(".")
+        base = resources.files(package)
+        stem = rest.replace(".", "/")
+        choices = [f"{stem}.py", f"{stem}/__init__.py"] if stem else ["__init__.py"]
+        found = next((c for c in choices if base.joinpath(c).is_file()), None)
+        if name in seen or found is None:
+            continue
+        seen[name] = f"{package}/{found}"
+        todo += names_in(base.joinpath(found).read_text())
+    counted = {f"csdv_core/{f}" for f in version.CSDV_SOURCES}
+    counted |= {f"naipcrowns/{f}" for f in version.NAIPCROWNS_SOURCES}
+    unnamed = {
+        n for n, f in seen.items() if f not in counted and n not in version.NOT_COUNTED
+    }
+    assert not unnamed
+    assert counted - set(seen.values()) == {
+        f"naipcrowns/{f}" for f in version.NAIPCROWNS_SOURCES if f.startswith("data/")
+    }
 
 
 def test_conform_refuses_unknown_columns() -> None:
@@ -371,7 +421,10 @@ def test_page_has_outlines_tiles_and_records(store, tmp_path: Path) -> None:
     series = json.loads(outlines.set_index("patch_id").loc["a", "series"])
     assert series["year"] == list(YEARS)
     assert series["role"][1:3] == ["pre", "post"]
-    assert (result.path / "index.html").exists()
+    html = (result.path / "index.html").read_text()
+    for column in ("rel_height", "chm_mean", "agb_mg_ha"):
+        assert column in series
+        assert f'chart(s, "{column}"' in html
     colors = year_colors([2014, 2016, 2025])
     assert len(set(colors.values())) == 3
     with pytest.raises(FileExistsError):
@@ -522,6 +575,14 @@ def test_block_run_computes_a_unit_once_and_collects(
     assert runs["n_patches"].iloc[0] == 2
     assert "1 of 2 units are not in the run" in runs["note"].iloc[0]
     assert (got.run_dir / "cost.csv").exists()
+    # A second unit made after a commit that left the numbers alone.
+    record["unit"] = "q3908663"
+    record["versions"]["csdv_commit"] = "0000000000"
+    (status.parent / "q3908663.json").write_text(json.dumps(record))
+    collect_step(spec, run_id)
+    runs = pd.read_parquet(got.run_dir / "runs.parquet")
+    assert "0000000000, " in runs["csdv_commit"].iloc[0]
+    (status.parent / "q3908663.json").unlink()
     first = build_release([got.run_dir], tmp_path / "rel", "t", overwrite=True)
     again = build_release([got.run_dir], tmp_path / "rel", "t", overwrite=True)
     assert first.n_patches == again.n_patches == 2

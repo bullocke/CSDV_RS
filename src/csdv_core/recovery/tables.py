@@ -21,7 +21,6 @@ and the unit's patches from the layer. Outputs: DataFrames and files.
 
 from __future__ import annotations
 
-import hashlib
 import json
 import logging
 import subprocess
@@ -41,7 +40,6 @@ __all__ = [
     "patch_years_table",
     "patches_table",
     "repeat_table",
-    "run_key",
     "runs_row",
     "write_unit",
 ]
@@ -94,14 +92,6 @@ def git_state(path: Path | str) -> str:
     except (OSError, subprocess.CalledProcessError):
         return "unknown"
     return f"{commit}+dirty" if changed else commit
-
-
-def run_key(settings: Mapping[str, Any], versions: Mapping[str, Any]) -> str:
-    """Eight characters that name a set of settings and code versions."""
-    text = json.dumps(
-        {"settings": dict(settings), "versions": dict(versions)}, sort_keys=True
-    )
-    return hashlib.sha1(text.encode()).hexdigest()[:8]
 
 
 def repeat_table(patches: Any) -> Any:
@@ -396,7 +386,7 @@ def runs_row(
     """One row of the ``runs`` table.
 
     Args:
-        run_id: Run ID, the layer and :func:`run_key`.
+        run_id: Run ID, the layer and the key of :mod:`.version`.
         layer: Patch layer.
         block: Block of the layer.
         model: Pair model of the layer.

@@ -276,27 +276,13 @@ def fetch_step(
     return record
 
 
-def _versions() -> dict[str, str]:
-    import naipcrowns
-
-    import csdv_core
-    from csdv_core.recovery import tables
-    from csdv_core.recovery.crowns import crown_settings
-
-    return {
-        **crown_settings(),
-        "csdv_commit": tables.git_state(csdv_core.__file__),
-        "naipcrowns_commit": tables.git_state(naipcrowns.__file__),
-    }
-
-
 def run_id_of(spec: BlockSpec, settings: Any | None = None) -> str:
     """The run ID of a block under the code and settings of this process."""
-    from csdv_core.recovery import tables
     from csdv_core.recovery.metrics import MetricSettings
+    from csdv_core.recovery.version import run_key, run_versions
 
     chosen = (settings or MetricSettings()).as_dict()
-    return f"{spec.layer}__{tables.run_key(chosen, _versions())}"
+    return f"{spec.layer}__{run_key(chosen, run_versions())}"
 
 
 def pending_units(spec: BlockSpec, run_id: str) -> Any:
@@ -351,7 +337,8 @@ def compute_step(
         unit: Unit ID.
         settings: Metric settings. Default: :class:`~.metrics.MetricSettings`.
         expect_run_id: The run ID the caller planned with. A different ID
-            here means the code changed between planning and running.
+            here means that code which decides the numbers (:mod:`.version`)
+            changed between planning and running.
         need_fetch_record: Refuse a unit whose ``fetch.json`` is missing.
         overwrite: Compute again a unit that has a status record.
 
@@ -370,11 +357,12 @@ def compute_step(
     from csdv_core.recovery.crowns import year_crowns
     from csdv_core.recovery.fetch import cell_table, year_path, years_on_disk
     from csdv_core.recovery.metrics import MetricSettings, unit_records
+    from csdv_core.recovery.version import run_key, run_versions
 
     chosen = settings or MetricSettings()
-    versions = _versions()
+    versions = run_versions()
     layer_name = spec.layer
-    run_id = f"{layer_name}__{tables.run_key(chosen.as_dict(), versions)}"
+    run_id = f"{layer_name}__{run_key(chosen.as_dict(), versions)}"
     if expect_run_id and run_id != expect_run_id:
         raise RuntimeError(
             f"The run ID is {run_id}, not {expect_run_id}: the code or the "
@@ -597,6 +585,12 @@ def collect_step(spec: BlockSpec, run_id: str, *, note: str = "") -> Collected:
     cost = pd.DataFrame(rows)
     cost.to_csv(run_dir / "cost.csv", index=False)
     first = records[0]
+    # Units of one run can come from several commits, because a commit that
+    # leaves the numbers alone does not rename the run. Name them all.
+    versions = dict(first["versions"])
+    for name in ("csdv_commit", "naipcrowns_commit"):
+        found = {str((r.get("versions") or {}).get(name)) for r in records}
+        versions[name] = ", ".join(sorted(found))
     years = sorted({int(y) for r in records for y in (r.get("years") or [])})
     models = sorted({m for r in records for m in (r.get("chm_models") or [])})
     n_patches = int(cost["patches"].fillna(0).sum())
@@ -619,7 +613,7 @@ def collect_step(spec: BlockSpec, run_id: str, *, note: str = "") -> Collected:
         years=years,
         chm_source=CHM_SOURCE,
         chm_models=models,
-        versions=first["versions"],
+        versions=versions,
         settings=first["settings"],
         note=text,
     ).to_parquet(run_dir / "runs.parquet", index=False)

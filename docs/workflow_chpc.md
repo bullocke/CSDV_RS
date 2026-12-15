@@ -6,7 +6,7 @@ For the design rationale of each pipeline stage, see [docs/architecture.md](arch
 
 ## 1. One-time setup (CHPC)
 
-CHPC jobs read and write on node-local scratch (`/scratch/local`) and copy data in and out of persistent storage. The project keeps three locations apart. The repository and the upstream `naip-chm` clone live in your user space. Inputs and outputs persist in the group store, `$CSDV_STORE` (for this project `/uufs/chpc.utah.edu/common/home/dycelab/data/CSDV`). Each job works in `/scratch/local/$USER/$SLURM_JOB_ID`, which CHPC deletes when the job ends.
+CHPC jobs read and write on node-local scratch (`/scratch/local`) and copy data in and out of persistent storage. The project keeps three locations apart. The repository and the upstream `naip-chm` clone live in your user space. Inputs and outputs persist in the group store, `$CSDV_STORE` (for this project `/uufs/chpc.utah.edu/common/home/dycelab3/data/CSDV`). Each job works in `/scratch/local/$USER/$SLURM_JOB_ID`, which CHPC deletes when the job ends.
 
 Login node, about 20 minutes:
 

@@ -244,7 +244,9 @@
     h += chart(s, "rel_height", { label: "Relative height by year", max: 1.4, ref: 1, digits: 1, tip: 2, unit: "of the forest beside", loss: loss });
     h += `<h3>Mean height (m)</h3>`;
     h += chart(s, "chm_mean", { label: "Mean height by year", digits: 0, tip: 1, unit: "m", loss: loss });
-    h += `<p class="sub">Grey band: the interval of the loss. Mean height moves with the flight as well as with the forest, so the relative height above is the safer reading.</p>`;
+    h += `<h3>Raw crown biomass (Mg/ha)</h3>`;
+    h += chart(s, "agb_mg_ha", { label: "Raw crown biomass by year", digits: 0, tip: 0, unit: "Mg/ha", loss: loss });
+    h += `<p class="sub">Grey band: the interval of the loss. Open circles: years whose height model is flagged. Mean height and biomass move with the flight as well as with the forest, biomass the most: on forest that did not change it can double from one flight to another. The relative height is the safer reading of recovery.</p>`;
     h += `<h3>Every image year</h3><table><thead><tr><th>Year</th><th>Height</th><th>Relative</th><th>Cover</th><th>Biomass</th><th>Crowns</th></tr></thead><tbody>`;
     s.year.forEach((y, i) => {
       const inLoss = s.role[i] === "pre" || s.role[i] === "post";

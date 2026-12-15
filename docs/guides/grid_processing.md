@@ -236,7 +236,7 @@ The rasters are Cloud Optimized GeoTIFFs on the run's 19.2 m grid (run files) or
 
 ```bash
 export CSDV_CHPC_HOST=<uNID>@dtn07.chpc.utah.edu
-export CSDV_CHPC_EXPORTS=/uufs/chpc.utah.edu/common/home/dycelab/data/CSDV/exports
+export CSDV_CHPC_EXPORTS=/uufs/chpc.utah.edu/common/home/dycelab3/data/CSDV/exports
 ```
 
 Then `scripts/chpc/pull_exports.sh` copies everything new to `results/chpc_exports/` (or `$CSDV_LOCAL_EXPORTS`), and `scripts/chpc/pull_exports.sh runs/D6s_1ha` copies one run tag. Only new or changed files are transferred, and nothing is deleted locally.

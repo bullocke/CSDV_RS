@@ -119,8 +119,9 @@ they are not yet on the main branch of
 https://github.com/bullocke/naip-crowns), install a clone that holds them
 from the activated environment:
   python -m pip install --no-deps --no-build-isolation -e <clone>
-The run ID holds the commit of that clone, so use one that stays on one
-commit while a block runs (a detached worktree does this).
+The run ID holds a digest of the modules of that clone that make crowns and
+biomass, so use one whose package does not change while a block runs (a
+detached worktree does this).
 EOF
     exit 1
 fi
