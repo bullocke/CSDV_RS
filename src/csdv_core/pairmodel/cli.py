@@ -146,6 +146,14 @@ def pair() -> None:
     "withheld, so that the model also maps an interval with no later image.",
 )
 @click.option(
+    "--contrast",
+    type=click.FloatRange(min=1.0),
+    default=1.0,
+    show_default=True,
+    help="Stretch or shrink the contrast of each training image by a random "
+    "factor up to this one, drawn for each date on its own. 1 is none.",
+)
+@click.option(
     "--run-draws",
     multiple=True,
     metavar="RUN=SHARE",
@@ -204,6 +212,7 @@ def train_cmd(
     agent_weight,
     n_dates,
     third_drop,
+    contrast,
     run_draws,
     exclude_runs,
     hold_roles,
@@ -258,6 +267,7 @@ def train_cmd(
         agent_weight=agent_weight,
         n_dates=int(n_dates),
         third_drop=third_drop,
+        contrast=contrast,
         run_draws=_run_draws(run_draws),
         exclude_runs=tuple(r.strip() for r in exclude_runs if r.strip()),
         hold_roles=tuple(r.strip() for r in hold_roles if r.strip()),
