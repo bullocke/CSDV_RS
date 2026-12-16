@@ -622,3 +622,94 @@ def test_fetch_record_is_written_only_when_every_year_is_read(
     agents.clear()
     assert fetch_step(spec, UNIT)["years"] == [2016, 2018]
     assert not agents
+
+
+def _archive(grid, year: int, calls: list):
+    """A stand-in for the archive: one tile, heights that follow the position."""
+    from csdv_core.download.naip_chm import ChmItem
+
+    def paste(src, epsg, bounds):
+        calls.append(bounds)
+        west, south, east, north = bounds
+        cols = np.arange(round((east - west) / GSD)) + round(west / GSD)
+        rows = np.arange(round((north - south) / GSD)) + round(south / GSD)
+        return ((cols[None, :] * 7 + rows[::-1][:, None] * 13) % 3000).astype("uint16")
+
+    fields = {f: None for f in ChmItem.__dataclass_fields__}
+    fields |= {"item_id": f"tile_{year}", "date": f"{year}-07-01", "href": "x"}
+    fields |= {"source_gsd": 0.6, "model": "m.pt", "bbox": None}
+    return ChmItem(**fields), paste
+
+
+def test_shared_cells_are_copied_from_another_layers_store(
+    tmp_path, monkeypatch
+) -> None:
+    from csdv_core.recovery import fetch as fetch_module
+
+    first = _patches()
+    second = first.copy()
+    # The other model draws patch B two cells further west, so the raster has
+    # another origin and some cells are new.
+    second.loc[1, "geometry"] = box(
+        X0 + 120 - 2 * CELL_M, Y0 + 120, X0 + 150 - 2 * CELL_M, Y0 + 180
+    )
+    old, new = (unit_grid(UNIT, p, EPSG) for p in (first, second))
+    assert old.col0 != new.col0 and set(new.cells) - set(old.cells)
+    calls: list = []
+    item, paste = _archive(old, 2022, calls)
+    monkeypatch.setattr(fetch_module, "paste_window", paste)
+    tile = tmp_path / "x"
+    with rasterio.open(
+        tile, "w", driver="GTiff", dtype="uint16", count=1, width=1, height=1
+    ) as dst:
+        dst.write(np.zeros((1, 1, 1), "uint16"))
+    item = type(item)(**{**item.__dict__, "href": str(tile)})
+    a, b, c = (tmp_path / n for n in ("a", "b", "c"))
+    fetch_module.fetch_year([item], old, 2022, a)
+    fetch_module.fetch_year([item], new, 2022, b)
+    calls.clear()
+    got = fetch_module.fetch_year([item], new, 2022, c, reuse=a)
+    shared = set(old.cells) & set(new.cells)
+    assert got.cells_reused == len(shared) > 0
+    read = {
+        (round(w / CELL_M) + k, round(s / CELL_M))
+        for w, s, e, _ in calls
+        for k in range(round((e - w) / CELL_M))
+    }
+    assert set(new.cells) - shared <= read and not read & shared
+    with (
+        rasterio.open(year_path(b, UNIT, 2022)) as x,
+        rasterio.open(year_path(c, UNIT, 2022)) as y,
+    ):
+        assert np.array_equal(x.read(1), y.read(1))
+    pd.testing.assert_frame_equal(
+        fetch_module.cell_table(b, UNIT, 2022)[["col", "row", "item_id", "n_valid"]],
+        fetch_module.cell_table(c, UNIT, 2022)[["col", "row", "item_id", "n_valid"]],
+    )
+    # The old store does not serve the new layer.
+    assert fetch_module.matches_grid(c, new, 2022)
+    assert not fetch_module.matches_grid(a, new, 2022)
+    with pytest.raises(ValueError, match="other patches"):
+        fetch_module.fetch_year([item], new, 2022, a)
+
+
+def test_heights_of_another_layer_are_refused(store, tmp_path, monkeypatch) -> None:
+    from csdv_core.recovery.run import compute_step, fetch_step
+
+    spec = _block(store, tmp_path, monkeypatch)
+    (Path(spec.store) / UNIT / "fetch.json").write_text("{}")
+    moved = gpd.read_file(spec.layer_path)
+    inside = moved["unit"] == UNIT
+    moved.loc[inside, "geometry"] = moved.loc[inside].translate(xoff=-2 * CELL_M)
+    moved.to_file(spec.layer_path, driver="GPKG")
+    for step in (fetch_step, compute_step):
+        with pytest.raises(RuntimeError, match="store of its own"):
+            step(spec, UNIT)
+
+
+def test_default_maps_name_one_layer_per_block() -> None:
+    path = Path(__file__).parents[2] / "config" / "grid" / "default_maps.csv"
+    maps = pd.read_csv(path, comment="#")
+    assert maps["block"].is_unique
+    for row in maps.itertuples():
+        assert row.layer in (row.block, f"{row.block}__{row.model}")

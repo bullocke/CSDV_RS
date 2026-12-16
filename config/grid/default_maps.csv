@@ -1,0 +1,12 @@
+# The current map of every mapped block: the patch layer under blocks/ that
+# products are built from, and the pair model that drew it. One row per block.
+# The layer named after the block alone is the map of reserved_norejsf_s0. A
+# layer BLOCK__RUN was made by `scripts/chpc/region.sh variant`. Earlier layers
+# stay where they are, because releases rest on them.
+# scripts/chpc/recovery.sh reads this file. region.sh does not: its default
+# checkpoint still maps new blocks with reserved_norejsf_s0.
+block,layer,model,epoch,since,note
+indiana,indiana__wind_c_s1,wind_c_s1,40,2026-12-16,Trained to the end of its schedule. Far fewer false losses where a morning flight is followed by an afternoon one. It calls many harvests wind.
+blue_ridge,blue_ridge,reserved_norejsf_s0,25,2026-11-25,
+vermont,vermont,reserved_norejsf_s0,25,2026-11-25,
+georgia_pine,georgia_pine,reserved_norejsf_s0,25,2026-11-25,

@@ -215,15 +215,28 @@ def units_cmd(
     default="",
     help="An address for the archive's operators, sent with every read.",
 )
+@click.option(
+    "--reuse",
+    default=None,
+    type=click.Path(exists=True, file_okay=False, path_type=Path),
+    help="Height store of another patch layer: cells it holds are copied, not read.",
+)
 def fetch_cmd(
-    layer_path: Path, store: Path, unit: str, years: tuple[int, ...], contact: str
+    layer_path: Path,
+    store: Path,
+    unit: str,
+    years: tuple[int, ...],
+    contact: str,
+    reuse: Path | None,
 ) -> None:
     """Read the height models of one unit from the archive (needs the internet)."""
     from csdv_core.recovery.run import fetch_step
 
     _setup_logging()
     spec = _spec(layer_path, None, store, None)
-    record = fetch_step(spec, unit, years=list(years) or None, contact=contact)
+    record = fetch_step(
+        spec, unit, years=list(years) or None, contact=contact, reuse=reuse
+    )
     click.echo(
         f"{unit}: {len(record['years'])} years, {record['network_mb']} MB read, "
         f"{record['disk_mb']} MB on disk"

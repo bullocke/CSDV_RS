@@ -8,6 +8,11 @@ onto the unit's 0.6 m lattice) and written into one sparse GeoTIFF,
 blocks of one cell). A table beside it, ``chm_<year>.cells.csv``, names the
 tile each cell came from, with its image date.
 
+A store holds the cells of one patch layer. A layer of another model on the
+same quads needs a store of its own, because its cells and the extent of its
+rasters differ (:func:`matches_grid`). Cells that both layers need are copied
+from the other store and not read again (``reuse``).
+
 This is the only step that needs the internet. On CHPC it runs on the data
 transfer partition. Reads are sequential, over one connection, and carry a
 User-Agent that names the project.
@@ -36,7 +41,7 @@ from csdv_core.download.naip_chm import (
     paste_window,
     search_chm_items,
 )
-from csdv_core.recovery.grid import CELL_M, CELL_PX, UnitGrid
+from csdv_core.recovery.grid import CELL_M, CELL_PX, GSD, UnitGrid
 
 logger = logging.getLogger(__name__)
 
@@ -46,6 +51,7 @@ __all__ = [
     "cell_table",
     "fetch_unit",
     "fetch_year",
+    "matches_grid",
     "read_heights",
     "year_path",
     "years_on_disk",
@@ -77,6 +83,7 @@ class YearFetch:
         seconds: Wall time of the reads, 0 when the raster was on disk.
         file_bytes: Size of the raster on disk.
         skipped: True when the raster was already on disk.
+        cells_reused: Cells copied from another store and not read.
     """
 
     year: int
@@ -86,6 +93,7 @@ class YearFetch:
     seconds: float
     file_bytes: int
     skipped: bool = False
+    cells_reused: int = 0
 
 
 def year_path(store: Path | str, unit: str, year: int) -> Path:
@@ -104,6 +112,62 @@ def cell_table(store: Path | str, unit: str, year: int) -> Any:
     import pandas as pd
 
     return pd.read_csv(year_path(store, unit, year).with_suffix(".cells.csv"))
+
+
+def matches_grid(
+    store: Path | str, grid: UnitGrid, year: int, *, need_cells: bool = True
+) -> bool:
+    """Whether a raster on disk was made for this grid.
+
+    Windows are computed from the grid, so a raster with another origin would
+    be read in the wrong place, and a cell that was not fetched reads as a
+    cell without data. Neither gives an error by itself.
+
+    Args:
+        store: Folder of the unit rasters.
+        grid: The unit's grid, from the patches at hand.
+        year: NAIP program year.
+        need_cells: Ask for every cell of the grid, not only for its extent.
+    """
+    import rasterio
+
+    with rasterio.open(year_path(store, grid.unit, year)) as src:
+        same = (
+            (src.width, src.height) == (grid.width, grid.height)
+            and src.transform.almost_equals(grid.transform, precision=1e-3)
+            and src.crs.to_epsg() == grid.epsg
+        )
+    if not same or not need_cells:
+        return same
+    table = cell_table(store, grid.unit, year)
+    return set(grid.cells) <= set(zip(table["col"], table["row"], strict=True))
+
+
+def _reusable(
+    reuse: Path | str | None, grid: UnitGrid, year: int, items: Sequence[ChmItem]
+) -> dict[tuple[int, int], dict[str, Any]]:
+    """Rows of another store's cell table that this grid can take over.
+
+    A cell counts when it holds heights from a tile the archive still lists.
+    """
+    if reuse is None or not year_path(reuse, grid.unit, year).exists():
+        return {}
+    import rasterio
+
+    with rasterio.open(year_path(reuse, grid.unit, year)) as src:
+        if src.crs.to_epsg() != grid.epsg:
+            return {}
+    known = {item.item_id for item in items}
+    wanted = set(grid.cells)
+    table = cell_table(reuse, grid.unit, year)
+    table = table.astype(object).where(table.notna(), "")
+    return {
+        (int(r["col"]), int(r["row"])): {k: r[k] for k in CELL_COLUMNS}
+        for r in table.to_dict("records")
+        if r["n_valid"] > 0
+        and r["item_id"] in known
+        and (int(r["col"]), int(r["row"])) in wanted
+    }
 
 
 def _sources(items: Sequence[ChmItem], lonlat: tuple[float, ...]) -> list[ChmItem]:
@@ -162,6 +226,7 @@ def fetch_year(
     overwrite: bool = False,
     attempts: int = 3,
     user_agent: str = USER_AGENT,
+    reuse: Path | str | None = None,
 ) -> YearFetch:
     """Read one year's cells of a unit into its sparse raster.
 
@@ -178,9 +243,13 @@ def fetch_year(
         overwrite: Fetch again when the raster exists.
         attempts: Reads of a run before giving up.
         user_agent: User-Agent of the reads.
+        reuse: Store of another patch layer. Cells it holds are copied.
 
     Returns:
         What the year cost. A raster already on disk is left alone.
+
+    Raises:
+        ValueError: If the raster on disk was made for other patches.
     """
     import contextlib
 
@@ -190,6 +259,8 @@ def fetch_year(
 
     path = year_path(store, grid.unit, year)
     if path.exists() and not overwrite:
+        if not matches_grid(store, grid, year):
+            raise ValueError(f"{path} was fetched for other patches")
         table = cell_table(store, grid.unit, year)
         return YearFetch(
             year,
@@ -220,9 +291,11 @@ def fetch_year(
         "BIGTIFF": "IF_SAFER",
     }
     ordered = sorted(items, key=lambda i: (i.date, i.item_id))
+    kept = _reusable(reuse, grid, year, items)
     by_row: dict[int, list[int]] = {}
     for col, row in grid.cells:
-        by_row.setdefault(row, []).append(col)
+        if (col, row) not in kept:
+            by_row.setdefault(row, []).append(col)
     rows: list[dict[str, Any]] = []
     start = time.perf_counter()
     env = rasterio.Env(
@@ -236,6 +309,26 @@ def fetch_year(
     with env, contextlib.ExitStack() as stack:
         dst = stack.enter_context(rasterio.open(part, "w", **profile))
         dst.update_tags(unit=grid.unit, year=str(year), units="centimetres")
+        if kept:
+            old = stack.enter_context(
+                rasterio.open(year_path(reuse, grid.unit, year))  # type: ignore[arg-type]
+            )
+            x0, y1 = old.transform.c, old.transform.f
+            for cell, record in kept.items():
+                west, _, _, north = grid.cell_bounds(cell)
+                source = Window(
+                    round((west - x0) / GSD),
+                    round((y1 - north) / GSD),
+                    CELL_PX,
+                    CELL_PX,
+                )
+                r0, c0 = grid.cell_offset(cell)
+                dst.write(
+                    old.read(1, window=source),
+                    1,
+                    window=Window(c0, r0, CELL_PX, CELL_PX),
+                )
+                rows.append(record)
         opened: dict[str, Any] = {}
         for row in sorted(by_row, reverse=True):
             needed = set(by_row[row])
@@ -296,6 +389,7 @@ def fetch_year(
                             window=Window(c0, r0, CELL_PX, CELL_PX),
                         )
                     rows.append(record)
+    rows.sort(key=lambda r: (-r["row"], r["col"]))
     seconds = time.perf_counter() - start
     with path.with_suffix(".cells.csv").open("w", newline="") as handle:
         writer = csv.DictWriter(handle, fieldnames=CELL_COLUMNS)
@@ -309,13 +403,16 @@ def fetch_year(
         sum(1 for r in rows if r["n_valid"]),
         seconds,
         path.stat().st_size,
+        cells_reused=len(kept),
     )
     logger.info(
-        "Unit %s, %d: %d of %d cells with data in %.0f s, %.1f MB on disk",
+        "Unit %s, %d: %d of %d cells with data, %d of them copied, in %.0f s, "
+        "%.1f MB on disk",
         grid.unit,
         year,
         done.cells_with_data,
         done.cells,
+        done.cells_reused,
         seconds,
         done.file_bytes / 1e6,
     )

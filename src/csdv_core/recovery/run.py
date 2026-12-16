@@ -18,6 +18,9 @@ interval can lie beside it or on it. Each unit therefore reads the layer's
 patches near its own, keeps all of them out of its reference forest, and
 counts repeated losses against all of them.
 
+A height store belongs to one patch layer. Both steps stop when the heights on
+disk were fetched for other patches of the unit.
+
 Inputs: the patch layer, a height store, a folder of runs. Outputs: the run
 folder ``<runs>/<layer>__<key>/`` of :func:`csdv_core.recovery.tables.write_unit`.
 """
@@ -161,6 +164,24 @@ def _unit_grid(unit: str, own: Any) -> tuple[Any, int, tuple[float, ...]]:
     return grid, epsg, tuple(float(v) for v in lonlat)
 
 
+def _other_patches(store: Path, grid: Any, *, need_cells: bool = True) -> list[int]:
+    """Years on disk whose raster was made for other patches of the unit."""
+    from csdv_core.recovery.fetch import matches_grid, years_on_disk
+
+    return [
+        year
+        for year in years_on_disk(store, grid.unit)
+        if not matches_grid(store, grid, year, need_cells=need_cells)
+    ]
+
+
+def _refuse(unit: str, store: Path, years: list[int]) -> RuntimeError:
+    return RuntimeError(
+        f"Unit {unit}: the heights of {years} in {store} were fetched for other "
+        "patches. A patch layer needs a height store of its own"
+    )
+
+
 def _network() -> tuple[int, int] | None:
     """Bytes downloaded and requests made since the count was reset, if known."""
     try:
@@ -187,6 +208,7 @@ def fetch_step(
     contact: str = "",
     attempts: int = 6,
     overwrite: bool = False,
+    reuse: Path | None = None,
 ) -> dict[str, Any]:
     """Fetch a unit's height models of every archive year.
 
@@ -202,17 +224,24 @@ def fetch_step(
             User-Agent of the reads.
         attempts: Reads of a window before a year is given up.
         overwrite: Fetch again what is on disk.
+        reuse: Height store of another patch layer on the same units. Cells it
+            holds are copied and not read from the archive.
 
     Returns:
         The fetch record.
 
     Raises:
-        RuntimeError: If a year could not be read. The record is not written.
+        RuntimeError: If a year could not be read (the record is not written),
+            or the heights on disk belong to other patches.
     """
     from csdv_core.download.naip_chm import items_by_year, search_chm_items
     from csdv_core.recovery.fetch import USER_AGENT, fetch_year
 
     record_path = Path(spec.store) / unit / FETCH_RECORD
+    own, _ = unit_frames(spec.layer_path, unit)
+    grid, _, lonlat = _unit_grid(unit, own)
+    if not overwrite and (years_off := _other_patches(spec.store, grid)):
+        raise _refuse(unit, spec.store, years_off)
     if record_path.exists() and not overwrite:
         logger.info("Unit %s: fetched already (%s)", unit, record_path)
         return json.loads(record_path.read_text())
@@ -223,8 +252,6 @@ def fetch_step(
         gdal.NetworkStatsReset()
     except ImportError:
         pass
-    own, _ = unit_frames(spec.layer_path, unit)
-    grid, _, lonlat = _unit_grid(unit, own)
     agent = f"{USER_AGENT}; contact {contact}" if contact else USER_AGENT
     by_year = items_by_year(search_chm_items(lonlat, years=years))
     if not by_year:
@@ -243,6 +270,7 @@ def fetch_step(
                     overwrite=overwrite,
                     attempts=attempts,
                     user_agent=agent,
+                    reuse=reuse,
                 )
             )
         except Exception as error:  # noqa: BLE001 - one year must not stop the rest
@@ -255,6 +283,7 @@ def fetch_step(
         "unit": unit,
         "years": [d.year for d in done],
         "cells": len(grid.cells),
+        "cells_reused": int(sum(d.cells_reused for d in done)),
         "fetched_ha": round(grid.fetched_ha),
         "seconds": round(time.perf_counter() - start, 1),
         "years_read_now": [d.year for d in done if not d.skipped],
@@ -347,7 +376,7 @@ def compute_step(
 
     Raises:
         RuntimeError: If the run ID differs from ``expect_run_id``, or the
-            unit's height models are not complete.
+            unit's height models are not complete or belong to other patches.
         ValueError: If neither a biome layer nor a biome is given.
     """
     import pandas as pd
@@ -392,6 +421,9 @@ def compute_step(
 
     own, near = unit_frames(spec.layer_path, unit)
     grid, epsg, lonlat = _unit_grid(unit, own)
+    years_off = _other_patches(spec.store, grid, need_cells=need_fetch_record)
+    if years_off:
+        raise _refuse(unit, spec.store, years_off)
     own_utm, near_utm = own.to_crs(epsg), near.to_crs(epsg)
     key = run_id.rsplit("__", 1)[-1]
     crowns: dict[int, Any] = {}

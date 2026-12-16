@@ -89,11 +89,14 @@ NOT_COUNTED = (
     "naipcrowns",
     "naipcrowns.national.status",
 )
-#: Keys of runs made before 2026-12-15, when the key held the commits of both
-#: repositories, by the key the same code and settings have now. The first is
+#: Keys that finished runs have, by the key the code has now or had in between.
+#: Before 2026-12-15 the key held the commits of both repositories. The first is
 #: the Indiana block of release ``indiana_v1`` (``csdv`` 24061e4, ``naipcrowns``
-#: ddf6a2e): what changed in the listed files since then is how the key is made.
-_FORMER_KEYS = {"475cdb0b": "3c5ccaed"}
+#: ddf6a2e): what changed in the listed files since then is how the key is made,
+#: and, for a second patch layer on the same quads, the copying of heights from
+#: another store and the refusal of heights fetched for other patches. Neither
+#: changes a number.
+_FORMER_KEYS = {"475cdb0b": "3c5ccaed", "a8107461": "3c5ccaed"}
 
 
 @cache

@@ -5,7 +5,8 @@
 # after `source scripts/chpc/env.sh` and `activate_csdv`.
 #
 #   scripts/chpc/recovery.sh run FOLDER [--only UNIT[,UNIT...]] [--release NAME]
-#                                [--title TEXT] [--dry-run]
+#                                [--title TEXT] [--note TEXT] [--reuse FOLDER]
+#                                [--dry-run]
 #       FOLDER is the block's patch layer, $CSDV_EXPORT_DIR/blocks/FOLDER
 #       (`region.sh patches ... --page FOLDER` writes it). Three jobs:
 #         1. an array on the data transfer partition, one task per quad,
@@ -18,6 +19,15 @@
 #       A quad whose records exist is left out, so the command is given
 #       again for what is left (a failed read, a task out of time). The
 #       release is built when every quad is done.
+#       A block mapped by another model has a layer and a FOLDER of its own,
+#       BLOCK__RUN (indiana__wind_c_s1). config/grid/default_maps.csv says
+#       which layer is a block's current map. Its records go to a run, a
+#       height store, a release and a page of their own, and those of the
+#       earlier map stay. --reuse FOLDER2 names a layer of the same block
+#       whose height models are still on scratch: ground that both need is
+#       copied and not read from the archive again.
+#       --note is a paragraph for the README of the release: what a reader
+#       has to know about this map.
 #       --only takes a few quads as a test: the release is then
 #       FOLDER_test and the page FOLDER_test, and both are replaced by the
 #       next test.
@@ -33,6 +43,8 @@
 #                   /scratch/general/vast/$USER/csdv_recovery). Transient:
 #                   scratch is purged after 60 days without access, and the
 #                   archive has them again. About 2 GB a quad for ten years.
+#                   A layer BLOCK__RUN uses heights__BLOCK__RUN/<unit>/: the
+#                   rasters hold only the ground near the layer's patches.
 #   run folders     $CSDV_RECOVERY_DIR/runs/<layer>__<key>/ (default
 #                   $CSDV_STORE/recovery). The key names the code versions
 #                   and the settings, so new code writes to a new folder.
@@ -59,11 +71,13 @@ set -euo pipefail
 
 STEP="${1:-}"
 [[ -n "$STEP" ]] && shift
-FOLDER="" ONLY="" RELEASE="" TITLE="" DRY=0
+FOLDER="" ONLY="" RELEASE="" TITLE="" REUSE="" NOTE="" DRY=0
 while (($#)); do
     case "$1" in
         --only) ONLY="${2:?--only needs unit IDs}"; shift 2 ;;
         --release) RELEASE="${2:?--release needs a name}"; shift 2 ;;
+        --note) NOTE="${2:?--note needs a text}"; shift 2 ;;
+        --reuse) REUSE="${2:?--reuse needs a block folder}"; shift 2 ;;
         --title) TITLE="${2:?--title needs a text}"; shift 2 ;;
         --dry-run) DRY=1; shift ;;
         -h | --help) sed -n '2,/^$/p' "$0" | sed '$d'; exit 0 ;;
@@ -75,7 +89,7 @@ while (($#)); do
 done
 case "$STEP" in
     run | status) ;;
-    *) echo "usage: $0 run|status FOLDER [--only UNITS] [--release NAME] [--title TEXT] [--dry-run]" >&2; exit 2 ;;
+    *) echo "usage: $0 run|status FOLDER [--only UNITS] [--release NAME] [--title TEXT] [--note TEXT] [--reuse FOLDER] [--dry-run]" >&2; exit 2 ;;
 esac
 : "${FOLDER:?give the block folder, as in \$CSDV_EXPORT_DIR/blocks/FOLDER}"
 
@@ -87,7 +101,21 @@ mkdir -p "$CSDV_LOG_DIR" "$CSDV_MANIFEST_DIR"
 LAYER="$CSDV_EXPORT_DIR/blocks/$FOLDER/patches.gpkg"
 [[ -f "$LAYER" ]] || { echo "ERROR: no patch layer at $LAYER" >&2; exit 1; }
 CACHE="${CSDV_RECOVERY_CACHE:-/scratch/general/vast/$USER/csdv_recovery}"
-STORE="$CACHE/heights"
+# The height store of a layer. A store holds the ground near one layer's patches.
+store_of() { if [[ "$1" == *__* ]]; then echo "$CACHE/heights__$1"; else echo "$CACHE/heights"; fi; }
+STORE="$(store_of "$FOLDER")"
+# indiana__wind_c_s1 is the block indiana. The tables name the layer
+# <block>__<model>, with the model read from the patches.
+BLOCK="${FOLDER%%__*}"
+REUSE_STORE=""
+if [[ -n "$REUSE" ]]; then
+    REUSE_STORE="$(store_of "$REUSE")"
+    [[ "${REUSE%%__*}" == "$BLOCK" && "$REUSE_STORE" != "$STORE" ]] ||
+        { echo "ERROR: --reuse takes another layer of the block $BLOCK, got $REUSE" >&2; exit 2; }
+    [[ -d "$REUSE_STORE" ]] ||
+        { echo "ERROR: no height models at $REUSE_STORE (purged?). Leave --reuse out to read all from the archive." >&2; exit 1; }
+fi
+CURRENT="$(awk -F, -v b="$BLOCK" '$1 == b {print $2}' config/grid/default_maps.csv 2>/dev/null || true)"
 HOME_DIR="${CSDV_RECOVERY_DIR:-$CSDV_STORE/recovery}"
 RUNS="$HOME_DIR/runs"
 BIOMES="${CSDV_BIOME_LAYER:-$HOME_DIR/biomes/resolve_biomes_conus.parquet}"
@@ -127,7 +155,7 @@ EOF
 fi
 
 # The run ID and the quads that are not done, from the code as it is now.
-UNITS_ARGS=(--patches "$LAYER" --block "$FOLDER" --store "$STORE" --runs "$RUNS")
+UNITS_ARGS=(--patches "$LAYER" --block "$BLOCK" --store "$STORE" --runs "$RUNS")
 [[ -n "$ONLY" ]] && UNITS_ARGS+=(--only "$ONLY")
 LIST="$(csdv recovery units "${UNITS_ARGS[@]}" --all)"
 RUN_ID="$(awk '$1 == "run_id" {print $2}' <<<"$LIST")"
@@ -136,6 +164,10 @@ N_ALL=$(grep -vc '^run_id' <<<"$LIST" || true)
 N_DONE=$(awk '$4 == "done"' <<<"$LIST" | wc -l)
 N_FETCHED=$(awk '$4 == "fetched"' <<<"$LIST" | wc -l)
 N_NEW=$(awk '$4 == "new"' <<<"$LIST" | wc -l)
+
+if [[ -n "$CURRENT" && "$CURRENT" != "$FOLDER" ]]; then
+    echo "NOTE: the current map of $BLOCK is the layer $CURRENT (config/grid/default_maps.csv). This is $FOLDER."
+fi
 
 if [[ "$STEP" == status ]]; then
     echo "== Run $RUN_ID"
@@ -194,7 +226,7 @@ N=$((N_FETCHED + N_NEW))
 
 echo "== Run $RUN_ID"
 echo "quads: $N_ALL named, $N_DONE done, $N to do ($N_NEW of them not fetched yet)"
-echo "height models: $STORE"
+echo "height models: $STORE${REUSE_STORE:+, shared ground copied from $REUSE_STORE}"
 df -h "$CACHE" 2>/dev/null | tail -n 1 || true
 echo "release: $WEB/releases/$NAME    page: $WEB/$PAGE"
 
@@ -217,6 +249,7 @@ if ((N > 0)); then
         --array="1-$N%${CSDV_RECOVERY_FETCH_TASKS:-4}"
         --output="$CSDV_LOG_DIR/%x-%A_%a.out"
         scripts/slurm/run_recovery_fetch.sbatch "$ROWS" "$LAYER" "$STORE")
+    [[ -n "$REUSE_STORE" ]] && FETCH_CMD+=("$REUSE_STORE")
     if ((DRY)); then
         say "${FETCH_CMD[@]}"; FETCH="FETCH"
     else
@@ -232,7 +265,7 @@ if ((N > 0)); then
         --array="1-$N%${CSDV_RECOVERY_TASKS:-40}"
         --dependency="$DEP" --kill-on-invalid-dep=yes
         --output="$CSDV_LOG_DIR/%x-%A_%a.out"
-        scripts/slurm/run_recovery_compute.sbatch "$ROWS" "$LAYER" "$FOLDER"
+        scripts/slurm/run_recovery_compute.sbatch "$ROWS" "$LAYER" "$BLOCK"
         "$STORE" "$RUNS" "$BIOMES" "$RUN_ID")
     if ((DRY)); then
         say "${COMPUTE_CMD[@]}"; COMPUTE="COMPUTE"
@@ -246,12 +279,16 @@ CLOSE_CMD=(sbatch --parsable "${CPU[@]}" --job-name="csdv_rclose_$FOLDER"
     --mem=24G --time=02:00:00 --output="$CSDV_LOG_DIR/%x-%j.out")
 [[ -n "$COMPUTE" ]] && CLOSE_CMD+=(--dependency="afterany:$COMPUTE")
 CLOSE_CMD+=(scripts/slurm/run_csdv_cpu.sbatch recovery collect
-    --patches "$LAYER" --block "$FOLDER" --runs "$RUNS" --run-id "$RUN_ID"
+    --patches "$LAYER" --block "$BLOCK" --runs "$RUNS" --run-id "$RUN_ID"
     --release-root "$WEB/releases" --release "$NAME" --page "$WEB/$PAGE"
     --title "${TITLE:-Disturbance patches by year of change: $FOLDER}")
 [[ -n "${CSDV_PUBLIC_URL:-}" ]] &&
     CLOSE_CMD+=(--base-url "${CSDV_PUBLIC_URL%/}/csdv_recovery/releases/$NAME")
-((TEST)) && CLOSE_CMD+=(--partial --note "A test on the quads $ONLY.")
+if ((TEST)); then
+    CLOSE_CMD+=(--partial --note "A test on the quads $ONLY.${NOTE:+ $NOTE}")
+elif [[ -n "$NOTE" ]]; then
+    CLOSE_CMD+=(--note "$NOTE")
+fi
 if ((DRY)); then
     say "${CLOSE_CMD[@]}"
 else
