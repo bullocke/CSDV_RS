@@ -90,6 +90,8 @@ class TrainConfig:
             pair where a chip has one (see ``SiamesePairNet``).
         third_drop: With three dates: share of training samples whose third
             image is withheld.
+        contrast: Largest random change of contrast per date, as a factor
+            (see :class:`~csdv_core.pairmodel.data.Augment`). 1 is none.
         loss_draws: Share of training draws that hold loss.
         run_draws: Share of draws for the samples without loss of named label
             runs of a merged chip folder (see ``sample_weights``).
@@ -130,6 +132,7 @@ class TrainConfig:
     reverse_prob: float = 0.2
     n_dates: int = 2
     third_drop: float = 0.3
+    contrast: float = 1.0
     loss_draws: float = 0.5
     run_draws: dict[str, float] = field(default_factory=dict)
     exclude_runs: tuple[str, ...] = ()
@@ -557,7 +560,10 @@ def train(cfg: TrainConfig, *, resume: bool = True) -> TrainResult:
 
     val_units = list(planned.split.val)
     aug = D.Augment(
-        crop_px=cfg.crop_px, reverse_prob=cfg.reverse_prob, third_drop=cfg.third_drop
+        crop_px=cfg.crop_px,
+        reverse_prob=cfg.reverse_prob,
+        third_drop=cfg.third_drop,
+        contrast=cfg.contrast,
     )
     common = {
         "n_dates": cfg.n_dates,

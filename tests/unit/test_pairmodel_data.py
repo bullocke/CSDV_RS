@@ -279,6 +279,53 @@ def test_third_image_is_the_date_after_the_pair(chips: Path, tmp_path: Path) -> 
         assert np.array_equal(x, y)
 
 
+def test_contrast_of_one_changes_nothing(chips: Path) -> None:
+    index = D.load_index(chips)
+    row = index.iloc[0]
+    args = _sample_args()
+    samples = [
+        D.build_sample(chips, row, aug=aug, rng=np.random.default_rng(7), **args)
+        for aug in (D.Augment(crop_px=96), D.Augment(crop_px=96, contrast=1.0))
+    ]
+    for x, y in zip(*samples, strict=True):
+        assert np.array_equal(x, y)
+    with pytest.raises(ValueError, match="factor of 1"):
+        D.Augment(contrast=0.5)
+
+
+def test_contrast_stretches_around_the_mean_and_keeps_the_labels(chips: Path) -> None:
+    image = np.random.default_rng(0).uniform(0.4, 0.6, (4, 32, 32)).astype("float32")
+    valid = np.ones((32, 32), bool)
+    valid[:8] = False
+    image[:, :8] = 0.0
+    for factor in (0.5, 2.0):
+        out = D._contrast(image, factor, valid)
+        np.testing.assert_allclose(
+            out[:, valid].std(axis=1), factor * image[:, valid].std(axis=1), rtol=1e-3
+        )
+        np.testing.assert_allclose(
+            out[:, valid].mean(axis=1), image[:, valid].mean(axis=1), rtol=1e-3
+        )
+    # The draw moves the images of a sample and not its labels.
+    index = D.load_index(chips)
+    args = _sample_args()
+    quiet = {"crop_px": 96, "reverse_prob": 0.0, "flip": False, "shift_prob": 0.0}
+    quiet |= {"jitter": False, "blur_prob": 0.0}
+    plain, changed = (
+        D.build_sample(
+            chips,
+            index.iloc[0],
+            aug=D.Augment(contrast=c, **quiet),
+            rng=np.random.default_rng(3),
+            **args,
+        )
+        for c in (1.0, 3.0)
+    )
+    assert not np.array_equal(plain[0], changed[0])
+    assert np.array_equal(plain[2], changed[2])
+    assert np.array_equal(plain[3], changed[3])
+
+
 def test_third_image_is_withheld(chips: Path) -> None:
     index = D.load_index(chips)
     row = index[(index["chip_id"] == "qa_c0") & (index["k"] == 0)].iloc[0]

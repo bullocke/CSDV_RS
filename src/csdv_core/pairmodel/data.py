@@ -103,6 +103,12 @@ class Augment:
         third_drop: For a model with three dates: probability of withholding
             the third image of a sample that has one, so that the model also
             learns to work from two (the newest interval has no third).
+        contrast: Largest factor by which the deviations from the mean of
+            each band are stretched or shrunk, drawn on a log scale and
+            separately for each date. 1 changes nothing. Two NAIP flights
+            can differ in contrast by a factor of three and more (haze, sun,
+            the side a crown is seen from), and without it the model reads a
+            crisp image after a flat one as loss.
     """
 
     crop_px: int = 384
@@ -114,6 +120,11 @@ class Augment:
     jitter: bool = True
     reverse_prob: float = 0.2
     third_drop: float = 0.3
+    contrast: float = 1.0
+
+    def __post_init__(self) -> None:
+        if self.contrast < 1.0:
+            raise ValueError("contrast is a factor of 1 or more")
 
 
 @dataclass
@@ -699,6 +710,14 @@ def _jitter(image: np.ndarray, rng: np.random.Generator) -> np.ndarray:
     return np.clip(out + bias.astype("float32"), 0.0, 1.0)
 
 
+def _contrast(image: np.ndarray, factor: float, valid: np.ndarray) -> np.ndarray:
+    """Deviations from the mean of each band multiplied, over valid pixels."""
+    if not valid.any():
+        return image
+    centre = image[:, valid].mean(axis=1).reshape(-1, 1, 1)
+    return np.clip(centre + factor * (image - centre), 0.0, 1.0)
+
+
 def _blur(image: np.ndarray, sigma: float) -> np.ndarray:
     from scipy.ndimage import gaussian_filter
 
@@ -720,6 +739,9 @@ def _prepare(
         fine = not np.isfinite(native_m) or native_m <= GSD + 1e-6
         if fine and rng.random() < aug.blur_prob:
             out = _blur(out, float(rng.uniform(*aug.blur_sigma)))
+        if aug.contrast > 1.0:
+            span = math.log(aug.contrast)
+            out = _contrast(out, math.exp(rng.uniform(-span, span)), ~empty)
         if aug.jitter:
             out = _jitter(out, rng)
     out = (out - mean.reshape(4, 1, 1)) / std.reshape(4, 1, 1)
