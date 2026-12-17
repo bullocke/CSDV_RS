@@ -8,6 +8,7 @@ All models use ``extra="forbid"`` so unknown keys in YAML fail loudly.
 
 from __future__ import annotations
 
+from datetime import date
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
@@ -613,3 +614,79 @@ class LabelConfig(_Base):
         if bad:
             raise ValueError(f"policy labels must be 0, 1, 2 or 255, got {bad}")
         return self
+
+
+# ---------------------------------------------------------------------------
+# dating.yaml
+# ---------------------------------------------------------------------------
+
+
+class DatingSensor(_Base):
+    collection: str
+    first: date
+    max_cloud: float = Field(default=90, gt=0, le=100)
+
+
+class DatingFetch(_Base):
+    years_before: float = Field(default=3.0, gt=0)
+    years_after: float = Field(default=1.5, ge=0)
+    workers: int = Field(default=8, ge=1)
+    min_clear: float = Field(default=0.02, ge=0, le=1)
+    max_unreadable: float = Field(default=0.05, ge=0, le=1)
+
+
+class DatingPlaces(_Base):
+    controls: int = Field(default=300, ge=30)
+    control_max_ha: float = Field(default=15.0, gt=0)
+    seed: int = 0
+    ring_m: float = Field(default=400, gt=0)
+    ring_far_m: float = Field(default=800, gt=0)
+    ring_min_cells: int = Field(default=150, ge=1)
+    gap_m: float = Field(default=40, ge=0)
+
+
+class DatingScene(_Base):
+    min_patch_share: float = Field(default=0.6, gt=0, le=1)
+    min_ring_share: float = Field(default=0.25, ge=0, le=1)
+    min_ring_cells: int = Field(default=60, ge=1)
+
+
+class DatingModel(_Base):
+    """Settings of :func:`csdv_core.dating.model.date_patch`."""
+
+    normal: tuple[float, float] = (0.012, 90.0)
+    after: tuple[float, float, float] = (-0.13, 0.08, 400.0)
+    sizes: list[float] = Field(default_factory=lambda: [0.04, 0.08, 0.16, 0.32])
+    wander: float = Field(default=0.2, ge=0, lt=1)
+    wander_days: float = Field(default=120.0, gt=0)
+    after_spread: float = Field(default=0.4, gt=0)
+    relative_size: dict[str, float] = Field(
+        default_factory=lambda: {"ndvi": 0.7, "nbr": 1.0}
+    )
+    index_weight: float = Field(default=0.8, gt=0, le=1)
+    outlier_sd: float = Field(default=3.5, gt=0)
+    window_share: float = Field(default=0.95, gt=0, lt=1)
+    min_evidence: float = 5.0
+    came_back: float = -0.015
+    gradual: float = 0.25
+    strong_evidence: float = 10.0
+    strong_peak: float = Field(default=0.5, ge=0, le=1)
+
+
+class DatingColumn(_Base):
+    name: str
+    type: Literal["string", "date", "int32", "float32"]
+    definition: str
+
+
+class DatingConfig(_Base):
+    """All settings of ``csdv dating`` and the columns of its table."""
+
+    sensors: dict[str, DatingSensor]
+    s2_from: date
+    fetch: DatingFetch = Field(default_factory=DatingFetch)
+    places: DatingPlaces = Field(default_factory=DatingPlaces)
+    scene: DatingScene = Field(default_factory=DatingScene)
+    model: DatingModel = Field(default_factory=DatingModel)
+    columns_version: int = 1
+    columns: list[DatingColumn]

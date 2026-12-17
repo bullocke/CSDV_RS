@@ -1,0 +1,100 @@
+# Dating of disturbance patches inside their NAIP interval (csdv_core.dating).
+#
+# How these values were chosen: results/dating/README.md and DETAILS.md.
+# A change here gives a new run key, so dates of two settings never mix.
+
+sensors:
+  # collection        STAC collection of the Planetary Computer.
+  # first             No scene before this date is asked for.
+  # max_cloud         Scenes with more cloud than this (percent) are left out.
+  s2:
+    collection: sentinel-2-l2a
+    first: 2015-06-27
+    max_cloud: 90
+  landsat:
+    collection: landsat-c2-l2
+    first: 1999-01-01
+    max_cloud: 90
+
+# Which sensor dates an interval, by the date of its first flight. The archive
+# has few Sentinel-2 scenes before 2017, too few to know a patch's normal year.
+# For first flights in 2016 both sensors were right equally often, and the
+# windows of Landsat were half as wide (48 against 96 days).
+s2_from: 2017-01-01
+
+fetch:
+  years_before: 3.0       # Scenes before the first flight: the normal year.
+  years_after: 1.5        # Scenes after the second flight: does the loss last?
+  workers: 8              # Files read at once.
+  min_clear: 0.02         # A day with less clear ground in the unit is skipped.
+  max_unreadable: 0.05    # Days of a year that may fail. The archive has a few
+                          # broken files. More than this stops the step.
+
+places:
+  controls: 300           # Outlines moved onto forest without a loss, per unit.
+  control_max_ha: 15.0
+  seed: 20261216
+  ring_m: 400             # Stable forest this near is the reference,
+  ring_far_m: 800         # or this near where there is little,
+  ring_min_cells: 150     # or else the nearest cells, however far.
+  gap_m: 40               # Ground this near the patch is not used.
+
+scene:
+  min_patch_share: 0.60   # Share of the patch that must be clear on a date.
+  min_ring_share: 0.25    # Share of the reference forest that must be clear,
+  min_ring_cells: 60      # and the least number of its cells of 20 m.
+
+model:
+  # Was there a loss? The patch before a loss stays within `normal` of its
+  # normal year (spread, memory in days). After it, it is lower by `after`
+  # (mean, spread, memory).
+  normal: [0.012, 90.0]
+  after: [-0.13, 0.08, 400.0]
+  # When was it? The same question with the loss measured against the wander
+  # before it, for losses of several sizes (change of NBR).
+  sizes: [0.04, 0.08, 0.16, 0.32]
+  wander: 0.2             # Spread before the loss, as a share of its size.
+  wander_days: 120.0
+  after_spread: 0.4       # Spread after the loss, as a share of its size.
+  relative_size: {ndvi: 0.7, nbr: 1.0}
+  index_weight: 0.8       # Two indices of one scene are not two witnesses.
+  outlier_sd: 3.5         # A missed cloud counts no more than this.
+  window_share: 0.95      # Probability that the window holds.
+  # When is a patch left without a date?
+  min_evidence: 5.0       # Log odds of a loss against none.
+  came_back: -0.015       # 6 to 18 months later it differs less than this.
+  gradual: 0.25           # A slow slide fits better than a step by this much.
+  # When is the evidence for a date strong? Both must hold. Of the dated patches
+  # of Hurricane Helene 88% agreed with the storm where they did, 75% elsewhere.
+  strong_evidence: 10.0
+  strong_peak: 0.5        # Least peak_share.
+
+# The columns of dates.parquet, one row per patch.
+columns_version: 1
+columns:
+  - {name: layer, type: string, definition: "Patch layer, block and model. Join on layer and patch_id."}
+  - {name: patch_id, type: string, definition: "Patch ID of the layer."}
+  - {name: unit, type: string, definition: "The quad whose task dated the patch."}
+  - {name: run_id, type: string, definition: "Layer and key of the code and settings."}
+  - {name: date_a, type: date, definition: "Flight before the loss (NAIP)."}
+  - {name: date_b, type: date, definition: "Flight after the loss (NAIP)."}
+  - {name: date_status, type: string, definition: "dated, or why not: two dates, no clear loss, came back, gradual, too few scenes."}
+  - {name: date_lo, type: date, definition: "Earliest date of the loss. date_a when the patch is not dated."}
+  - {name: date_hi, type: date, definition: "Latest date of the loss. date_b when the patch is not dated."}
+  - {name: date_best, type: date, definition: "Most likely single date. Empty when the patch is not dated."}
+  - {name: date_source, type: string, definition: "sentinel-2 or landsat, naip_interval when the patch is not dated."}
+  - {name: date_strength, type: string, definition: "strong or weak evidence for the date. Empty when the patch is not dated."}
+  - {name: window_days, type: int32, definition: "Days from date_lo to date_hi."}
+  - {name: evidence, type: float32, definition: "Log odds of a loss in the interval against none. Kept for every patch, dated or not."}
+  - {name: peak_share, type: float32, definition: "Probability of the single gap between scenes that holds date_best. Near 1 where the date is sharp."}
+  - {name: drop_ndvi, type: float32, definition: "Change of NDVI against the normal year, mean of the year after the loss."}
+  - {name: drop_nbr, type: float32, definition: "The same for NBR."}
+  - {name: later_diff, type: float32, definition: "Difference from normal 6 to 18 months after the window, in the index where it is lowest. Near 0 where the patch came back."}
+  - {name: slide, type: float32, definition: "How much better a slow slide fits than a step. Above 0.25 the patch is called gradual."}
+  - {name: first_sign_lo, type: date, definition: "Start of the window in which the patch first left its normal year, faint as it may be."}
+  - {name: first_sign_hi, type: date, definition: "End of that window."}
+  - {name: main_lo, type: date, definition: "Start of the window of the main loss. Equals date_lo where the patch is dated. Kept for two dates, where the first sign and the main loss lie apart."}
+  - {name: main_hi, type: date, definition: "End of that window. Without meaning where the status is no clear loss."}
+  - {name: n_before, type: int32, definition: "Clear scenes of the patch before the first flight."}
+  - {name: n_inside, type: int32, definition: "Clear scenes between the flights."}
+  - {name: n_after, type: int32, definition: "Clear scenes after the second flight."}

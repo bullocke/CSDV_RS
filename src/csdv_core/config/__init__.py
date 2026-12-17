@@ -16,6 +16,8 @@ from typing import Any
 import yaml
 
 from csdv_core.config._models import (
+    DatingConfig,
+    DatingModel,
     DIConfig,
     DisturbanceConfig,
     ForestMaskConfig,
@@ -42,6 +44,7 @@ __all__ = [
     "load_di",
     "load_disturbance",
     "load_label",
+    "load_dating",
     "reload_config",
     "SitesConfig",
     "SiteTypesConfig",
@@ -54,6 +57,8 @@ __all__ = [
     "DIConfig",
     "DisturbanceConfig",
     "LabelConfig",
+    "DatingConfig",
+    "DatingModel",
 ]
 
 
@@ -134,6 +139,12 @@ def load_label() -> LabelConfig:
     return LabelConfig.model_validate(load_yaml("label"))
 
 
+@lru_cache(maxsize=1)
+def load_dating() -> DatingConfig:
+    """Load and validate ``dating.yaml`` (settings of ``csdv dating``)."""
+    return DatingConfig.model_validate(load_yaml("dating"))
+
+
 def reload_config() -> None:
     """Clear cached config loaders. Intended for tests."""
     for fn in (
@@ -147,5 +158,6 @@ def reload_config() -> None:
         load_di,
         load_disturbance,
         load_label,
+        load_dating,
     ):
         fn.cache_clear()

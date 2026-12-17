@@ -47,14 +47,27 @@ def recovery() -> None:
     help="Web address of the release, for the README's queries.",
 )
 @click.option("--note", default="", help="A paragraph for the README.")
+@click.option(
+    "--dates",
+    default=None,
+    type=click.Path(exists=True, dir_okay=False, path_type=Path),
+    help="dates.parquet of the patch layer (csdv dating).",
+)
 def release_cmd(
-    name: str, runs: tuple[Path, ...], out_root: Path, base_url: str | None, note: str
+    name: str,
+    runs: tuple[Path, ...],
+    out_root: Path,
+    base_url: str | None,
+    note: str,
+    dates: Path | None,
 ) -> None:
     """Collect runs into the release NAME, a folder that is never edited."""
     from csdv_core.recovery.release import build_release
 
     _setup_logging()
-    result = build_release(runs, out_root, name, base_url=base_url, note=note)
+    result = build_release(
+        runs, out_root, name, base_url=base_url, note=note, dates=dates
+    )
     click.echo(
         f"{result.path}: {result.n_patches} patches, {result.n_patch_years} patch years, "
         f"{result.n_units} units, {result.bytes / 1e6:.1f} MB"
@@ -317,6 +330,12 @@ def compute_cmd(
     is_flag=True,
     help="Build the release from the units that are done, and replace it if it exists.",
 )
+@click.option(
+    "--dates",
+    default=None,
+    type=click.Path(exists=True, dir_okay=False, path_type=Path),
+    help="dates.parquet of the patch layer (csdv dating).",
+)
 def collect_cmd(
     layer_path: Path,
     block: str | None,
@@ -329,6 +348,7 @@ def collect_cmd(
     page_dir: Path | None,
     title: str | None,
     partial: bool,
+    dates: Path | None,
 ) -> None:
     """Close a run: its runs row and costs, then the release and the page.
 
@@ -385,6 +405,7 @@ def collect_cmd(
             base_url=base_url,
             note=text,
             overwrite=partial,
+            dates=dates,
         )
         click.echo(
             f"release {made.path}: {made.n_patches} patches, "

@@ -4,6 +4,8 @@ A release is a folder that is written once and never edited:
 
 - ``patches.parquet`` (GeoParquet, outlines in EPSG:5070), ``patch_years.parquet``
   and ``runs.parquet``, the three recovery tables of one or more runs,
+- ``dates.parquet``, when the patches were dated (``csdv dating``): the window
+  of every patch, why a patch has none, and the strength of the evidence,
 - ``columns.csv``, the definition of every column,
 - ``README.md``, what the release holds and example queries,
 - ``release.json``, counts, sizes and the runs it was built from.
@@ -28,7 +30,9 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+from csdv_core.config import load_dating
 from csdv_core.recovery import schema
+from csdv_core.recovery.dates import add_dates
 
 logger = logging.getLogger(__name__)
 
@@ -182,6 +186,15 @@ def _readme(
         "the check of the height model |",
         f"| `runs.parquet` | {result['n_runs']:,} | One row per processing run: "
         "code versions, settings, inputs |",
+        *(
+            [
+                f"| `dates.parquet` | {result['n_dated']:,} dated | One row per "
+                "patch: the window of dates inside the NAIP interval, or why "
+                "there is none, and the evidence |"
+            ]
+            if result["dates_run"]
+            else []
+        ),
         "| `columns.csv` | | Every column with its type, unit, definition and the "
         "field of the per-polygon form it fills |",
         "| `release.json` | | Counts, sizes and the runs of the release |",
@@ -239,6 +252,7 @@ def build_release(
     base_url: str | None = None,
     note: str = "",
     overwrite: bool = False,
+    dates: Path | str | None = None,
 ) -> ReleaseResult:
     """Collect runs into a release folder.
 
@@ -251,6 +265,8 @@ def build_release(
         note: A paragraph for the README.
         overwrite: Replace a release that exists. Only for test releases: a
             release that someone reads is never edited.
+        dates: ``dates.parquet`` of the patch layer. The windows of its dated
+            patches go into the tables, and the file into the folder.
 
     Returns:
         What was written.
@@ -285,6 +301,11 @@ def build_release(
         drop=True
     )
 
+    dated = None
+    if dates is not None:
+        dated = pd.read_parquet(dates)
+        patches, years = add_dates(patches, years, dated)
+
     part = out.with_name(out.name + ".part")
     if part.exists():
         raise FileExistsError(f"{part} is left from a broken run. Remove it first.")
@@ -303,7 +324,14 @@ def build_release(
         row_group_size=ROW_GROUP,
     )
     runs.to_parquet(part / "runs.parquet", index=False)
-    schema.columns_frame().to_csv(part / "columns.csv", index=False)
+    columns = schema.columns_frame()
+    if dated is not None:
+        dated.sort_values(["layer", "unit", "patch_id"]).to_parquet(
+            part / "dates.parquet", index=False, compression="zstd"
+        )
+        extra = pd.DataFrame([c.model_dump() for c in load_dating().columns])
+        columns = pd.concat([columns, extra.assign(table="dates")], ignore_index=True)
+    columns.to_csv(part / "columns.csv", index=False)
     result: dict[str, Any] = {
         "name": name,
         "created": datetime.now(UTC).isoformat(timespec="seconds"),
@@ -312,6 +340,8 @@ def build_release(
         "n_units": len(set(all_units)),
         "n_patches": len(patches),
         "n_patch_years": len(years),
+        "n_dated": 0 if dated is None else int((dated["date_status"] == "dated").sum()),
+        "dates_run": "" if dated is None else str(dated["run_id"].iloc[0]),
         "years": ", ".join(str(y) for y in sorted(years["year"].unique())),
         "columns_version": schema.schema_version()[0],
         "base_url": base_url,

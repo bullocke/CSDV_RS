@@ -28,6 +28,8 @@
 #       copied and not read from the archive again.
 #       --note is a paragraph for the README of the release: what a reader
 #       has to know about this map.
+#       When the layer is dated (scripts/chpc/dating.sh, its dates.parquet
+#       lies beside patches.gpkg), the release takes the dates with it.
 #       --only takes a few quads as a test: the release is then
 #       FOLDER_test and the page FOLDER_test, and both are replaced by the
 #       next test.
@@ -284,6 +286,7 @@ CLOSE_CMD+=(scripts/slurm/run_csdv_cpu.sbatch recovery collect
     --title "${TITLE:-Disturbance patches by year of change: $FOLDER}")
 [[ -n "${CSDV_PUBLIC_URL:-}" ]] &&
     CLOSE_CMD+=(--base-url "${CSDV_PUBLIC_URL%/}/csdv_recovery/releases/$NAME")
+[[ -f "${LAYER%/*}/dates.parquet" ]] && CLOSE_CMD+=(--dates "${LAYER%/*}/dates.parquet")
 if ((TEST)); then
     CLOSE_CMD+=(--partial --note "A test on the quads $ONLY.${NOTE:+ $NOTE}")
 elif [[ -n "$NOTE" ]]; then

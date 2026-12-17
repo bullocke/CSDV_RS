@@ -184,6 +184,12 @@ def _attach_pairmodel() -> None:
     main.add_command(_pair_cli, name="pair")
 
 
+def _attach_dating() -> None:
+    from csdv_core.dating.cli import dating as _dating_cli
+
+    main.add_command(_dating_cli, name="dating")
+
+
 def _attach_recovery() -> None:
     from csdv_core.recovery.cli import recovery as _recovery_cli
 
@@ -209,6 +215,7 @@ _attach_view()
 _attach_label()
 _attach_audit()
 _attach_pairmodel()
+_attach_dating()
 _attach_recovery()
 
 

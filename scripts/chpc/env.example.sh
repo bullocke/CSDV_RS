@@ -75,6 +75,10 @@ export CSDV_KEYS_FILE="$HOME/.csdv_keys"
 # export CSDV_PUBLIC_URL="https://home.chpc.utah.edu/~<uNID>"
 # export CSDV_RECOVERY_CONTACT="<address>"
 
+# Dates of patches (scripts/chpc/dating.sh). Both are optional.
+# export CSDV_DATING_DIR="$CSDV_STORE/dating"   # numbers per patch and date, run folders
+# export CSDV_DATING_FETCH_TASKS=4              # quads read at once
+
 export CSDV_ENV=csdv-gpu
 export CSDV_DATA_ROOT="$CSDV_STORE/data"
 export CSDV_RESULTS_ROOT="$CSDV_STORE/results"
