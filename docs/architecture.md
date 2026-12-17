@@ -1,6 +1,6 @@
 # Architecture
 
-The library holds two pipelines that share acquisition (NAIP download, mosaics, the NAIP-CHM height model). The disturbance pipeline maps canopy loss between NAIP dates and is the active work. The recovery pipeline computes stand metrics and classifies stages and trajectories, and is a paused proof of concept. Nothing in the recovery pipeline reads the disturbance maps yet.
+The library holds three pipelines that share acquisition (NAIP download, mosaics, the NAIP-CHM height model). The disturbance pipeline maps canopy loss between NAIP dates, gathers it into patches and dates them. The recovery records follow each patch through every year that has a height model. Both are the active work. The classification of stages and trajectories is a paused proof of concept, and nothing in it reads the disturbance maps yet.
 
 ## Disturbance pipeline
 
@@ -25,7 +25,23 @@ The library holds two pipelines that share acquisition (NAIP download, mosaics, 
  │ loss probability and agent per 9.6 m cell and pair of dates          │
  └──────────────────────────────────────────────────────────────────────┘
         │ maps per unit                         ▲ predict runs inside the
-        ▼                                       │ grid chain of a unit
+        │                                       │ grid chain of a unit
+        ▼
+ ┌──────────────────────────────────────────────────────────────────────┐
+ │ pairmodel patches: the maps of a block as one layer of patches, with │
+ │ interval, cause and change of height (patches.gpkg)                  │
+ └──────────────────────────────────────────────────────────────────────┘
+        │ outlines and flight dates             │ outlines
+        ▼                                       ▼
+ ┌──────────────────────────────┐  ┌────────────────────────────────────┐
+ │ dating: a window of dates    │  │ recovery: height, cover, gaps,     │
+ │ inside the interval, from    │─▶│ crowns and biomass per patch and   │
+ │ Sentinel-2 or Landsat        │  │ image year, as a public release    │
+ │ (dates.parquet)              │  │ (dates are added at the release)   │
+ └──────────────────────────────┘  └────────────────────────────────────┘
+
+        maps and patches are read by people
+        ▼
  ┌──────────────────────────────────────────────────────────────────────┐
  │ people: audit (blind reading of labels) · review (sample of          │
  │ detections) · view (maps over NAIP, notes) · grid webmap and label   │
@@ -35,11 +51,23 @@ The library holds two pipelines that share acquisition (NAIP download, mosaics, 
 
 The pair model reads four-band NAIP only. The height model and the Disturbance Index propose and constrain the labels and are never inputs of the model. At mapping time the height model still supplies the forest mask.
 
-Guides: [grid processing](guides/grid_processing.md), [disturbance detection](guides/disturbance_detection.md), [disturbance labels](guides/disturbance_labels.md), [label audit](guides/label_audit.md), [pair model](guides/pair_model.md), [map viewer](guides/map_viewer.md), [disturbance review](guides/disturbance_review.md).
+Guides: [grid processing](guides/grid_processing.md), [disturbance detection](guides/disturbance_detection.md), [disturbance labels](guides/disturbance_labels.md), [label audit](guides/label_audit.md), [pair model](guides/pair_model.md), [map viewer](guides/map_viewer.md), [disturbance review](guides/disturbance_review.md), [dating](guides/dating.md).
 
-## Recovery pipeline
+### From patches to records
 
-Acquisition feeds two analysis paths. The stand path is the default. The fixed-window raster path is secondary and predates it.
+Three steps follow the maps of a block, each with a wrapper on CHPC and a table of its own. They are joined on `layer` and `patch_id`, and none of them changes the table of the step before.
+
+| Step | Command | Wrapper | Writes |
+|---|---|---|---|
+| Patches | `csdv pair patches` | `region.sh patches` | `blocks/<folder>/patches.gpkg` |
+| Dates | `csdv dating` | `dating.sh run` | `blocks/<folder>/dates.parquet` |
+| Records | `csdv recovery` | `recovery.sh run` | `releases/<name>/{patches,patch_years,runs,dates}.parquet` and a page |
+
+Dating and recovery share one design. A fetch step per quad runs on a node with internet and keeps only what the patches need. A compute step reads those files, and a closing step joins the quads. A run folder is named by a key of the code and the settings, so results of two versions never mix, and a quad that is done is skipped when the command is given again.
+
+## Stand metrics, stages and trajectories (paused)
+
+This is the older path, made for hand-drawn stands and NEON sites. The recovery records above use its metrics (`zonal/`) and leave its stage and trajectory columns empty. Acquisition feeds two analysis paths. The stand path is the default. The fixed-window raster path is secondary and predates it.
 
 ```
               ┌──────────────────────────────────────────────────────┐
@@ -125,6 +153,8 @@ See [metrics.md](metrics.md) for every metric both paths produce.
 | `examples/` | stand screening for worked examples. Manifest tools and vocab not yet written |
 | `change/` | Disturbance Index algorithms shared by the research scripts and `disturbance/`: standardization (`di.py`), empirical null, lfdr and spatial probabilities (`di_decide.py`), 0.6 m outline refinement (`refine.py`) |
 | `disturbance/` | `csdv detect-disturbance` pipeline. NAIP-CHM years to cell layers, DI z stacks, decision rule, onset and MMU, objects with 0.6 m outlines, figures and a Markdown and JSON report. Defaults reproduce the best ElkinsvilleNE method. See [disturbance_api.md](disturbance_api.md) |
+| `dating/` | `csdv dating`: the date of each patch inside its NAIP interval. Places and the forest they are compared with (`places.py`), public Sentinel-2 and Landsat scenes reduced to one number per place and date (`scenes.py`), the model that gives a window or declines (`model.py`), and the steps of a block (`run.py`). See [guides/dating.md](guides/dating.md) |
+| `recovery/` | `csdv recovery`: what stood on a patch and what has grown since, for every year of the public NAIP-CHM archive. Height models of the patches' ground (`fetch.py`), crowns (`crowns.py`), metrics per patch and year (`metrics.py`), the tables and their columns (`tables.py`, `schema.py`), runs (`run.py`), releases with the dates of `dating/` (`release.py`, `dates.py`) and the page (`page.py`, `serve.py`) |
 | `masks/` | forest masks from canopy height and NDVI |
 | `grid/` | the CONUS processing grid. Cells and units (`cells.py`, `units.py`), the Slurm chain of one unit (`submit.py`), a work queue that serves many units from several GPU pools (`queue.py`), blocks of adjoining quads inside one state (`blocks.py`), progress read from disk (`status.py`), the small download set of a run (`export.py`), and a static map page for a block (`blockmap.py`). See [guides/grid_processing.md](guides/grid_processing.md) |
 | `label/` | training labels without a photo interpreter. Candidates from the disturbance runs (`candidates.py`), a sample of windows by strata or by class (`sample.py`, `sample_classes.py`), request images (`render.py`, `requests.py`), calls to two vision models with a ledger and a spending cap (`verdicts.py`, `clients.py`, `ledger.py`), agreement and outlines (`routing.py`, `outlines.py`), label rasters with a reason per pixel (`rules.py`, `labels.py`) and chips for training (`chips.py`). See [guides/disturbance_labels.md](guides/disturbance_labels.md) |
@@ -150,7 +180,8 @@ See [metrics.md](metrics.md) for every metric both paths produce.
 | Area | State |
 |---|---|
 | `config`, `io`, `preprocess`, `chm_inference`, `metrics`, `zonal`, `satellite`, `stratification`, `stages`, `trajectories`, `change`, `disturbance`, `viz` | implemented |
-| `masks`, `grid`, `label`, `pairmodel`, `audit`, `review`, `view` | implemented and in use for the regional maps. Not built yet: patches with severity from the pair model's maps, seams between quads, quads on state lines, and the hand-over of patches to `zonal` and `trajectories` |
+| `masks`, `grid`, `label`, `pairmodel`, `audit`, `review`, `view` | implemented and in use for the regional maps. Not built yet: quads on state lines |
+| `dating`, `recovery` | implemented. Recovery records are released for the Indiana block. Dating was tested on nine quads and has not run on a whole block. Not built yet: stages and trajectories of patches |
 | `download` | 4 of 6 modules. `neon.py` and `topo_soils.py` are stubs |
 | `examples` | 1 of 3 modules. `screen.py` works, `index.py` and `manifest.py` are stubs, `vocab/` is empty |
 | `validation` | not started. `compare.py` and `stats.py` are stubs |
@@ -172,7 +203,7 @@ Three areas are implemented but do not yet cover their intended scope.
 ```
 csdv info
 csdv check
-csdv download {naip,naip-pc,naip-rest,chm,conditioning}
+csdv download {naip,naip-auto,naip-pc,naip-rest,naip-chm,chm,conditioning}
 csdv segment-crowns               # naipcrowns segment (needs ../naip-crowns)
 csdv chm-inference
 csdv stratify
@@ -183,14 +214,16 @@ csdv satellite {fetch,annual,join,list}
 csdv detect-disturbance           # NAIP-CHM disturbance map for one site
 csdv disturbance-figures          # rebuild a run's figures and report
 csdv disturbance-chips            # sample a run and draw NAIP RGB and CHM chips
-csdv grid {locate,submit,queue,queue-status,status,sync-unit,export,check,compare-units,webmap}
+csdv grid {locate,submit,queue,queue-status,status,sync-unit,local-unit,export,check,compare-units,webmap}
 csdv label {candidates,sample,allocate,units,render,compare-renders,verdict,build,sheets,webmap}
-csdv pair {merge-chips,train,score,predict,compare,crops,patches}
+csdv pair {merge-chips,train,score,predict,map-box,compare,crops,patches}
 csdv audit {draw,build,app,bundle,model-only,score}
 csdv review {sample,extend,app,summary}
+csdv dating {units,fetch,compute,collect,columns}                     # dates of patches
+csdv recovery {units,fetch,compute,collect,release,page,serve,columns} # records of patches
 csdv view                         # pair-model maps over NAIP in a browser
 ```
 
-The cluster wrappers in `scripts/chpc/` chain these commands: `round2.sh` (a label round from grid batch to model tests), `region.sh` (a block of quads: map, remap with another model, page, status) and the `*_pull.sh` scripts that copy the small result sets to a laptop. They read their settings from `scripts/chpc/env.sh`.
+The cluster wrappers in `scripts/chpc/` chain these commands: `round2.sh` (a label round from grid batch to model tests), `region.sh` (a block of quads: map, remap with another model, patches, page, status), `dating.sh` (dates of a block's patches), `recovery.sh` (records, release and page) and the `*_pull.sh` scripts that copy the small result sets to a laptop. They read their settings from `scripts/chpc/env.sh`.
 
 `detect-disturbance` takes `--site` and writes one run folder (default `$CSDV_RESULTS_ROOT/disturbance/<site>/`, never overwritten). Parameters come from `config/disturbance.yaml`, an optional `--config` YAML and explicit options, and `--from-run` reuses a saved run's layers and z. The guide is [guides/disturbance_detection.md](guides/disturbance_detection.md).

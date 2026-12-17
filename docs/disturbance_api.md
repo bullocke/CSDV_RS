@@ -1,5 +1,7 @@
 # Disturbance detection: API, parameters and outputs
 
+The dates of mapped patches have their own section at the end, [Dates of patches](#dates-of-patches-csdv_coredating).
+
 This is the reference for `csdv_core.disturbance`, the package behind `csdv detect-disturbance` and `csdv disturbance-figures`. It lists every public module, dataclass and function, every parameter with its default and command-line option, and the content and encoding of every output file. For what the method does and how to run it, read [guides/disturbance_detection.md](guides/disturbance_detection.md) first.
 
 The package is a thin layer over the algorithm modules in `csdv_core.change` (`di.py` for standardization, `di_decide.py` for empirical nulls and spatial probabilities, `refine.py` for 0.6 m outlines). Those modules are shared with the research scripts in `analysis/NAIP_disturbance_detection/2_Disturbance_Index/` and are not documented here. Submodules are not imported by `csdv_core.disturbance/__init__.py`, so import them directly (`from csdv_core.disturbance.decide import decide`).
@@ -514,3 +516,35 @@ The file is enough to rebuild the grid and reload the run without the source CHM
 ### `report.md` and the log
 
 `report.md` presents the same content for reading: run, parameters (with effective window and sigma sizes), input inventory, grid, forest area by year, detections by interval, null fits by date (skipped dates flagged), refinement, runtime by stage, software, caveats, figure links and output files. `detect_disturbance.log` holds every `csdv_core` log record of the run, including warnings such as a CHM year without a nodata value.
+
+## Dates of patches: `csdv_core.dating`
+
+This package dates the patches of a block, from a patch layer (`csdv pair patches`) and public satellite scenes. It does not use the Disturbance Index. The method and the commands are in [guides/dating.md](guides/dating.md).
+
+| Module | Function or class | What it does |
+|---|---|---|
+| `places` | `make_grid(forest_path) -> PlaceGrid` | The 20 m working grid of a unit |
+| | `load_patches(layer_path, grid)` | Patches of the layer on that grid |
+| | `stable_forest(forest_path, patches, grid)` | Forest that no patch of the layer touches |
+| | `control_places(own, forest, grid)` | Outlines of real patches moved onto stable forest, to test for false dates |
+| | `place_matrices(shapes, forest, grid)` | Sparse weights of every place and of the forest it is compared with |
+| `scenes` | `search_days(sensor, lonlat, start, end)` | Scenes of the unit, one entry per day and the newest processing of each |
+| | `scene_table(days, grid, matrices, forest, workers)` | NDVI and NBR of every place minus its forest, per day |
+| `model` | `scene_noise(controls)` | Noise of each scene, from the control places |
+| | `season_scale(forest_ndvi, t)` | Where each scene lies between leafless and full leaf |
+| | `date_patch(t, series, noise, a, b, season, settings) -> PatchDate` | The window of one patch, or why it has none |
+| `run` | `DatingSpec(layer_path, store, runs_root, forest)` | A block and its folders |
+| | `fetch_step`, `compute_step`, `collect_step` | The three steps |
+| | `pending_units`, `run_id_of`, `fetch_key`, `sensor_of` | Which quads are left, the names of runs, the sensor of an interval |
+
+`date_patch` is a pure function of arrays. Days are counted from 1970-01-01, and a missing value is NaN.
+
+```python
+from csdv_core.config import load_dating
+from csdv_core.dating.model import date_patch
+
+answer = date_patch(t, {"ndvi": ndvi, "nbr": nbr}, noise, a, b, season, load_dating().model)
+answer.status, answer.lo, answer.hi, answer.evidence
+```
+
+Settings and the columns of `dates.parquet` are in `src/csdv_core/config/dating.yaml`, and `csdv dating columns` prints the columns with their definitions.

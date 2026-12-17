@@ -27,7 +27,7 @@ The map is built in four steps. Each has a command group in the `csdv` command l
 
 Preliminary results, November 2026. Two label rounds produced about 4,200 loss events in 124 places across the contiguous United States. On 20 places held back from training, labels spread over many small places raised the average precision of the pair model from 0.66 to 0.80 (mean of four training seeds). In a blind reading of 25 loss labels, one was wrong. Known weaknesses are false alarms on leaf-off and snow-covered images, recovered defoliation read as loss, and the cause of wind and insect damage, which the model does not yet name on places it has not seen.
 
-A mapped loss patch is meant to carry its date interval, cause and severity to the recovery classification described next. That link is not built yet.
+The patches of a block are then dated from satellite scenes (`csdv dating`, [guide](docs/guides/dating.md)), which narrows the two to three years between the flights to a window of weeks or months for about half of them, and followed through every year with a canopy height model (`csdv recovery`): height, cover, gaps, crowns and provisional biomass before and after the loss, as public tables. The records do not assign a stage yet. The classification described next was developed on other sites.
 
 ## How the recovery classification works
 
@@ -163,6 +163,7 @@ Disturbance mapping:
 * [**Pair model**](docs/guides/pair_model.md): training, holdouts, mapping and scoring of the model that reads two NAIP dates.
 * [**Map viewer**](docs/guides/map_viewer.md): browsing the pair model's maps over NAIP and leaving notes.
 * [**Disturbance review**](docs/guides/disturbance_review.md): interpreting a sample of detected disturbances in a browser app.
+* [**Dating**](docs/guides/dating.md): the window of dates of each mapped patch, from public Sentinel-2 and Landsat scenes.
 
 Recovery classification:
 

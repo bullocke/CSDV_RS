@@ -230,6 +230,28 @@ csdv grid status            # or --problems
 scripts/chpc/pull_exports.sh [runs/<tag>]                        # run locally
 ```
 
+### Regional maps: from quads to records
+
+A regional map is a block of adjoining quads. Five commands take a block from the imagery to public tables, in this order. Each submits its Slurm jobs and returns, each can be given again for what is left, and `--dry-run` shows the jobs without sending them.
+
+```bash
+source scripts/chpc/env.sh && activate_csdv
+scripts/chpc/region.sh block blue_ridge                       # 1. height models, detection and pair-model map per quad
+scripts/chpc/region.sh patches blue_ridge --page blue_ridge   # 2. one patch layer for the block
+scripts/chpc/dating.sh run blue_ridge                         # 3. a window of dates per patch
+scripts/chpc/recovery.sh run blue_ridge --release NAME        # 4. height, cover, crowns, biomass per patch and year
+scripts/chpc/region.sh page blue_ridge --page blue_ridge      # 5. the map page
+```
+
+| Step | Needs | Where it runs | Guide |
+|---|---|---|---|
+| `region.sh block` | a batch file of quads | data transfer, GPU and CPU nodes | [grid processing](guides/grid_processing.md) |
+| `region.sh patches` | finished quads | one CPU job, minutes | [pair model](guides/pair_model.md) |
+| `dating.sh run` | `patches.gpkg` and the quads' `forest.tif` | data transfer nodes, then one CPU job | [dating](guides/dating.md) |
+| `recovery.sh run` | `patches.gpkg`, and `dates.parquet` if there is one | data transfer and CPU nodes | header of `scripts/chpc/recovery.sh` |
+
+Step 3 can be left out or come later. A release that is built before the dates exist keeps the NAIP interval of each patch, and the next release takes the dates without computing the records again. Only the data transfer partition reaches the internet, so steps 1, 3 and 4 each begin with a download array there.
+
 ## 7. Troubleshooting
 
 | Symptom | Where to look | Likely cause |
@@ -246,6 +268,8 @@ scripts/chpc/pull_exports.sh [runs/<tag>]                        # run locally
 | `metrics-X` step fails with "CHM required for ..." | metric registry | A Pass-1 metric needs CHM and none was found. Confirm step 3 ran. |
 | `compute-metrics` writes nothing visible | `results/metrics/.../manifest.yaml` | The script writes a metric stack TIF and a manifest. Inspect `manifest.yaml` to see which metrics were computed. |
 | Stage raster looks empty | `stages.yaml` thresholds | Rules may be too narrow for this site type. Inspect with `rasterio info`. |
+| Dating task fails with an HTTP error | `csdv_dfetch_*` log | The Planetary Computer was busy. Give `dating.sh run` again: years on disk are not read again. Lower `CSDV_DATING_FETCH_TASKS` if it returns. |
+| `dating.sh` ends without `dates.parquet` | `dating.sh status FOLDER` | Quads are missing. The table is written when every quad of the layer is done. |
 | Disturbance job fails within seconds with `output folder already exists` | the Slurm log | A run never overwrites. Pass a new `--output-dir`, or move the earlier run (or a failed one) away. |
 | `csdv check --strict` exits non-zero | any `[WARN]` row | Strict mode treats warnings as failures. Drop `--strict` for normal runs. |
 

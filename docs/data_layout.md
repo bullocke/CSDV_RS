@@ -83,6 +83,27 @@ exports/                             # Small files for download (scripts/chpc/pu
 └── quicklooks/<unit>/               # 3 m CHM (uint8) and NAIP RGB (JPEG) COGs, one per year
 ```
 
+## Blocks, dates and records
+
+The tables of a block lie beside its patch layer, in `$CSDV_EXPORT_DIR/blocks/<folder>/` (on the laptop `results/chpc_exports/blocks/<folder>/`). The folder of the default map has the name of the block, and the layer of another model adds the model's name (`indiana__wind_c_s1`).
+
+```
+exports/blocks/<folder>/
+├── patches.gpkg                     # csdv pair patches: outlines, interval, cause, change of height
+├── seams.csv  background.csv        # checks of the layer
+├── dates.parquet                    # csdv dating: one row per patch, columns in config/dating.yaml
+└── dates.json                       # counts, false dates on test places, settings, hours
+dating/                              # $CSDV_DATING_DIR, default $CSDV_STORE/dating
+├── values/<layer>/<unit>/           # one number per place, date and index (5 to 10 MB a quad). Kept
+│   ├── places.parquet  fetch.json  key.txt
+│   └── values_<sensor>_<year>.parquet  days_<sensor>_<year>.parquet
+└── runs/<layer>__<key>/             # parts/, controls/, status/, dates.parquet, dates.json
+recovery/runs/<layer>__<key>/        # $CSDV_RECOVERY_DIR: tables per quad
+csdv_recovery/releases/<name>/       # under $CSDV_PUBLIC_HTML: patches, patch_years, runs and dates
+```
+
+`<layer>` is the block and the model, and it is part of every table. A `patch_id` is unique within a layer only, so tables are joined on `layer` and `patch_id`. Deleting a run folder loses nothing that the values cannot give back in minutes, while deleting the values means reading the scenes again.
+
 ## Viewer cache
 
 The interactive viewer writes Cloud Optimized GeoTIFFs to `<CSDV_CACHE_ROOT>/viewer/<site>/` (default `<repo>/.cache/viewer/<site>/`, gitignored): `naip/` and `chm/` hold the 0.6 m images with overviews (about 4 GB for six dates), `di/<grain>/` the DI onset, outcome, probability, agreement and forest layers, and `step1/` the step 1 cell changes and rule flags. Every file can be deleted and is rebuilt from the analysis outputs when next needed.
