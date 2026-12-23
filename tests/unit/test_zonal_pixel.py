@@ -14,6 +14,7 @@ from csdv_core.zonal.pixel import (
     crown_fraction,
     gap_fraction,
     gap_persistence,
+    gap_persistence_of_gaps,
     height_band_fraction,
     height_stats,
     n_valid,
@@ -126,6 +127,22 @@ def test_gap_persistence_counts_pixels_that_are_gap_at_both_dates():
     b[0:2, :] = 0.5  # 20 pixels gap at date b, all inside a's gap
     mask = np.ones((10, 10), dtype=bool)
     assert gap_persistence(a, b, mask) == pytest.approx(0.20)
+
+
+def test_gap_persistence_of_gaps_divides_by_the_gap_of_the_later_date():
+    a = np.full((10, 10), 15.0, dtype=np.float32)
+    b = np.full((10, 10), 15.0, dtype=np.float32)
+    a[0:2, :] = 0.5  # 20 pixels gap at date a
+    b[0:5, :] = 0.5  # 50 pixels gap at date b, 20 of them old
+    mask = np.ones((10, 10), dtype=bool)
+    assert gap_persistence_of_gaps(a, b, mask) == pytest.approx(0.40)
+    assert gap_persistence(a, b, mask) == pytest.approx(0.20)
+    b[0, :] = np.nan  # 10 old gap pixels without a height at date b
+    assert gap_persistence_of_gaps(a, b, mask) == pytest.approx(0.25)
+    # No gap at the later date: nothing to take a share of.
+    assert np.isnan(gap_persistence_of_gaps(a, np.full_like(a, 9.0), mask))
+    with pytest.raises(ValueError, match="shape mismatch"):
+        gap_persistence_of_gaps(a, np.zeros((10, 12), dtype=np.float32), mask)
 
 
 def test_gap_persistence_denominator_excludes_pixels_invalid_at_either_date():

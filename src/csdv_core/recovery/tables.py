@@ -37,6 +37,7 @@ logger = logging.getLogger(__name__)
 
 __all__ = [
     "git_state",
+    "patch_shots_table",
     "patch_years_table",
     "patches_table",
     "repeat_table",
@@ -52,6 +53,7 @@ _STATE = [
     "crown_count",
     "agb_mg_ha",
     "rel_height",
+    "rel_agb",
 ]
 #: After year minus before year, as ``d_<name>``.
 _CHANGE = [
@@ -60,6 +62,7 @@ _CHANGE = [
     "height_p90",
     "height_mean",
     "chm_mean",
+    "chm_p90",
     "crown_p90",
     "crown_count",
     "edge_density",
@@ -104,8 +107,10 @@ def repeat_table(patches: Any) -> Any:
     Returns:
         DataFrame with ``patch_id``, ``repeat_share`` (share of the patch's
         area under patches of a later interval), ``repeat_date_a`` (first
-        date of the earliest of them) and ``prior_share`` (the same share for
-        earlier intervals).
+        date of the earliest of them), ``prior_share`` (the same share for
+        earlier intervals) and ``later_mapped`` (whether any patch of the
+        frame belongs to a later interval, so that a later loss on the
+        patch's ground could have been mapped).
     """
     import pandas as pd
     import shapely
@@ -125,6 +130,7 @@ def repeat_table(patches: Any) -> Any:
         elif date_b[j] <= date_a[i]:
             earlier.setdefault(int(i), []).append(int(j))
     rows = []
+    last_start = date_a.max() if len(date_a) else None
     for i, geom in enumerate(geoms):
         area = geom.area
         row: dict[str, Any] = {
@@ -132,6 +138,7 @@ def repeat_table(patches: Any) -> Any:
             "repeat_share": 0.0,
             "repeat_date_a": None,
             "prior_share": 0.0,
+            "later_mapped": bool(last_start >= date_b[i]),
         }
         for key, found in (
             ("repeat_share", later.get(i)),
@@ -208,6 +215,7 @@ def patch_years_table(
     frame["years_since_loss"] = (image - frame["date_best"]).dt.days / 365.25
     frame["rel_height"] = _ratio(frame["chm_mean"], frame["ref_chm_mean"])
     frame["rel_cover"] = _ratio(frame["crown_fraction"], frame["ref_cover"])
+    frame["rel_agb"] = _ratio(frame["agb_mg_ha"], frame["ref_agb_mg_ha"])
 
     before = frame.loc[
         frame["year"] == frame["pre_year"],
@@ -290,12 +298,22 @@ def patches_table(
     bounds = frame.geometry.bounds
     box_area = (bounds["maxx"] - bounds["minx"]) * (bounds["maxy"] - bounds["miny"])
     frame["bbox_fill"] = area / box_area.where(box_area > 0)
+    frame["outline_parts"] = frame.geometry.count_geometries()
     if "lon" not in frame.columns or "lat" not in frame.columns:
         points = frame.geometry.representative_point().to_crs(4326)
         frame["lon"] = points.x
         frame["lat"] = points.y
     frame = frame.merge(raw_patches, on="patch_id", how="left")
     frame = frame.merge(repeats, on="patch_id", how="left")
+    # Code list "Additional Disturbance": 1 present, 0 none, 9 not assessed.
+    frame["repeat_code"] = np.select(
+        [
+            (frame["repeat_share"] > 0).to_numpy(dtype=bool),
+            frame["later_mapped"].fillna(False).to_numpy(dtype=bool),
+        ],
+        [1, 0],
+        default=9,
+    )
     if biomes is not None:
         frame = frame.merge(biomes, on="patch_id", how="left")
 
@@ -310,7 +328,7 @@ def patches_table(
         values = picked.merge(
             years.astype({"year": "int64"}), on=["patch_id", "year"], how="left"
         )
-        wanted = sorted(set(_STATE) | set(_CHANGE) | {"newgap_cover"})
+        wanted = sorted(set(_STATE) | set(_CHANGE) | {"newgap_cover", "image_date"})
         renamed = values[["patch_id", *wanted]].rename(
             columns={name: f"_{role}_{name}" for name in wanted}
         )
@@ -322,6 +340,8 @@ def patches_table(
         frame[f"d_{name}"] = pd.to_numeric(frame[f"_post_{name}"], errors="coerce") - (
             pd.to_numeric(frame[f"_pre_{name}"], errors="coerce")
         )
+    frame["pre_date"] = frame["_pre_image_date"]
+    frame["post_date"] = frame["_post_image_date"]
     year_b = date_b.dt.year.to_numpy()
     frame["years_since_dist_last"] = frame["last_year"] - year_b
     numeric = {
@@ -363,6 +383,27 @@ def patches_table(
 
     out = gpd.GeoDataFrame(frame[keep], geometry="geometry", crs=crs)
     return schema.conform(out, "patches")
+
+
+def patch_shots_table(raw_shots: Any, *, layer: str, unit: str, run_id: str) -> Any:
+    """The ``patch_shots`` table of a unit.
+
+    Args:
+        raw_shots: Shot rows of :func:`csdv_core.recovery.metrics.shot_records`.
+        layer: Name of the patch layer.
+        unit: Unit ID.
+        run_id: Run ID.
+
+    Returns:
+        DataFrame in the form of the column file, sorted by patch and shot.
+    """
+    frame = raw_shots.copy()
+    frame["layer"] = layer
+    frame["unit"] = unit
+    frame["run_id"] = run_id
+    if len(frame):
+        frame = frame.sort_values(["patch_id", "shot_number"]).reset_index(drop=True)
+    return schema.conform(frame, "patch_shots")
 
 
 def runs_row(
@@ -446,8 +487,9 @@ def write_unit(
     *,
     seconds: float | None = None,
     extra: Mapping[str, Any] | None = None,
+    shots: Any | None = None,
 ) -> Path:
-    """Write a unit's two parts and, last, its status record.
+    """Write a unit's parts and, last, its status record.
 
     Args:
         run_dir: Folder of the run.
@@ -456,6 +498,7 @@ def write_unit(
         patches: The unit's ``patches`` table.
         seconds: Compute time of the unit, for the status record.
         extra: More fields for the status record.
+        shots: The unit's ``patch_shots`` table, when the run has GEDI shots.
 
     Returns:
         Path of the status record, ``status/<unit>.json``.
@@ -465,7 +508,11 @@ def write_unit(
         "patch_years": run_dir / "parts" / f"{unit}.parquet",
         "patches": run_dir / "patches" / f"{unit}.parquet",
     }
-    for name, frame in (("patch_years", patch_years), ("patches", patches)):
+    frames = [("patch_years", patch_years), ("patches", patches)]
+    if shots is not None:
+        targets["patch_shots"] = run_dir / "shots" / f"{unit}.parquet"
+        frames.append(("patch_shots", shots))
+    for name, frame in frames:
         path = targets[name]
         path.parent.mkdir(parents=True, exist_ok=True)
         part = path.with_suffix(".parquet.part")
@@ -477,6 +524,7 @@ def write_unit(
         "unit": unit,
         "patches": int(len(patches)),
         "patch_years": int(len(patch_years)),
+        "patch_shots": None if shots is None else int(len(shots)),
         "seconds": None if seconds is None else round(float(seconds), 1),
         "written_at": datetime.now(UTC).isoformat(timespec="seconds"),
         **dict(extra or {}),

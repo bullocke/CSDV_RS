@@ -17,7 +17,7 @@ from csdv_core.download.naip_chm import NODATA
 from csdv_core.recovery import schema, tables
 from csdv_core.recovery.fetch import read_heights, year_path
 from csdv_core.recovery.grid import CELL_M, CELL_PX, GSD, box_window, unit_grid
-from csdv_core.recovery.metrics import MetricSettings, unit_records
+from csdv_core.recovery.metrics import MetricSettings, shot_records, unit_records
 from csdv_core.recovery.version import run_key
 
 EPSG = 26916
@@ -77,6 +77,38 @@ def _lowered_heights(grid, year: int) -> np.ndarray:
     return arr
 
 
+def _oldgap_heights(grid, year: int) -> np.ndarray:
+    """The heights of ``_heights`` with an old gap in the north west of patch A.
+
+    A strip of 30 by 10 m is gap up to 2016 and grows to 4 m after.
+    """
+    arr = _heights(grid, year)
+    r0, c0, r1, c1 = box_window(
+        grid, box(X0 + 120, Y0 + 170, X0 + 150, Y0 + 180).bounds
+    )
+    arr[r0:r1, c0:c1] = 0.5 if year <= 2016 else 4.0
+    if year == 2018:
+        arr[r0:r1, c0:c1] *= 0.3
+    return arr
+
+
+def _crown_rows(
+    points: list[tuple[float, float, float, float]], **fixed
+) -> pd.DataFrame:
+    """Crowns at ``(x, y, top height, biomass in kg)``."""
+    return pd.DataFrame(
+        {
+            **fixed,
+            "seed_x": [p[0] for p in points],
+            "seed_y": [p[1] for p in points],
+            "apex_h_m": [p[2] for p in points],
+            "crown_diam_m": 6.0,
+            "area_m2": 28.0,
+            "agb_kg": [p[3] for p in points],
+        }
+    )
+
+
 def _write_store(tmp_path: Path, heights=_heights):
     patches = _patches()
     grid = unit_grid(UNIT, patches, EPSG)
@@ -129,6 +161,8 @@ def _records(store, **kwargs):
             y: stack.enter_context(rasterio.open(year_path(folder, UNIT, y)))
             for y in YEARS
         }
+        if "shots" in kwargs:
+            return shot_records(datasets, grid, patches, cells=cells, **kwargs)
         return unit_records(datasets, grid, patches, cells=cells, **kwargs)
 
 
@@ -192,6 +226,122 @@ def test_lowered_canopy_is_new_gap_and_flights_share_a_scale(tmp_path: Path) -> 
     assert plain.iloc[0]["lowered_frac"] == pytest.approx(0.0, abs=1e-6)
 
 
+def test_spread_persistence_and_loss_since_the_year_before(store) -> None:
+    years, _, _ = _records(store, only=["a"])
+    a = years.set_index("year")
+    # Half of the patch at 20 m and half at 0.5 m.
+    assert a.loc[2016, "chm_sd"] == pytest.approx(9.75, abs=0.1)
+    assert a.loc[2016, "chm_cv"] == pytest.approx(9.75 / 10.25, abs=0.02)
+    assert a.loc[2014, "chm_sd"] == pytest.approx(0.0, abs=1e-4)
+    # The gap of 2016 is new, and the same ground is the gap of the 2018 flight.
+    assert a.loc[2016, "gap_persist_share"] == pytest.approx(0.0)
+    assert a.loc[2018, "gap_persist_share"] == pytest.approx(1.0)
+    assert np.isnan(a.loc[2014, "gap_persist_share"])
+    assert a.loc[2014, "loss_since_prev_frac"] == pytest.approx(0.0)
+    assert a.loc[2016, "loss_since_prev_frac"] == pytest.approx(0.5, abs=0.02)
+    # 2018 failed, so neither it nor the year after is compared.
+    assert np.isnan(a.loc[2018, "loss_since_prev_frac"])
+    assert np.isnan(a.loc[2020, "loss_since_prev_frac"])
+    assert a.loc[2020, "resid_d_height_median_post"] == pytest.approx(0.0, abs=0.01)
+    assert a.loc[2020, "newgap_d_height_median_post"] == pytest.approx(2.5, abs=0.01)
+    # The patch was closed forest before the loss: there is no older gap.
+    assert "oldgap_cover" not in a or a["oldgap_cover"].isna().all()
+
+
+def test_older_gaps_are_followed_on_their_own(tmp_path: Path) -> None:
+    years, patches, _ = _records(_write_store(tmp_path, _oldgap_heights), only=["a"])
+    row = patches.iloc[0]
+    assert row["preexisting_gap_frac"] == pytest.approx(300 / 3600, abs=0.01)
+    a = years.set_index("year")
+    assert a.loc[2016, "oldgap_cover"] == pytest.approx(0.0)
+    assert a.loc[2020, "oldgap_cover"] == pytest.approx(1.0)
+    assert a.loc[2020, "oldgap_height_median"] == pytest.approx(4.0, abs=0.01)
+    assert a.loc[2020, "oldgap_d_height_median_post"] == pytest.approx(3.5, abs=0.01)
+    # Of the gap of 2016, the strip is old and the cleared half is new.
+    assert a.loc[2016, "gap_persist_share"] == pytest.approx(300 / 2100, abs=0.01)
+
+
+def test_residual_crowns_and_the_biomass_of_the_reference_forest(store) -> None:
+    in_patch = _crown_rows(
+        [
+            (X0 + 130, Y0 + 130, 20.0, 300.0),  # west half: residual canopy
+            (X0 + 140, Y0 + 160, 10.0, 100.0),
+            (X0 + 165, Y0 + 150, 4.0, 5.0),  # east half: new gap
+        ],
+        patch_id="a",
+        year=2016,
+    )
+    near = _crown_rows(
+        [
+            (X0 + 102, Y0 + 130, 20.0, 500.0),  # 18 m west of the patch
+            (X0 + 104, Y0 + 150, 20.0, 500.0),
+            (X0 + 150, Y0 + 198, 20.0, 500.0),  # 18 m north of it
+            (X0 + 150, Y0 + 104, 20.0, 500.0),  # 16 m south of it
+            (X0 + 130, Y0 + 130, 20.0, 300.0),  # inside the patch
+            (X0 + 115, Y0 + 150, 20.0, 900.0),  # 5 m away: before the ring starts
+            (X0 + 80, Y0 + 150, 20.0, 900.0),  # 40 m away: beyond the crown zone
+        ],
+        year=2016,
+    )
+    years, _, _ = _records(
+        store, only=["a"], crowns={2016: in_patch}, ring_crowns={2016: near}
+    )
+    a = years.set_index("year")
+    assert a.loc[2016, "crown_count"] == 3
+    assert a.loc[2016, "resid_crown_count"] == 2
+    assert a.loc[2016, "resid_crown_height_mean"] == pytest.approx(15.0)
+    assert a.loc[2016, "resid_agb_mg"] == pytest.approx(0.4)
+    # The ring from 10 to 25 m around a square of 60 m, corners rounded.
+    ring_ha = (240 * 15 + np.pi * (25**2 - 10**2)) / 1e4
+    assert a.loc[2016, "ref_agb_mg_ha"] == pytest.approx(2.0 / ring_ha, rel=0.03)
+    # A year without a table of crowns near the patches has no value.
+    assert np.isnan(a.loc[2014, "ref_agb_mg_ha"])
+
+
+def test_shot_footprints_see_their_own_part_of_the_patch(store) -> None:
+    shots = pd.DataFrame(
+        {
+            "shot_number": [11, 12, 13, 14],
+            "time": pd.to_datetime(
+                ["2019-06-01", "2015-06-01", "2019-06-01", "2019-06-01"], utc=True
+            ),
+            # In the cleared half, in the kept half, on the line between
+            # them, and 30 m outside the patch.
+            "x": [X0 + 165, X0 + 135, X0 + 150, X0 + 90],
+            "y": [Y0 + 150, Y0 + 150, Y0 + 150, Y0 + 150],
+        }
+    )
+    near = _crown_rows(
+        [(X0 + 135, Y0 + 150, 20.0, 400.0), (X0 + 137, Y0 + 152, 20.0, 600.0)],
+        year=2014,
+    )
+    *_, rows = _records(
+        store, only=["a"], shots=shots, ring_crowns={2014: near, 2020: near.iloc[:0]}
+    )
+    rows = rows.set_index("shot_number")
+    assert sorted(rows.index) == [11, 12, 13]
+    cleared, kept, line = rows.loc[11], rows.loc[12], rows.loc[13]
+    assert cleared["fp_share_in"] == pytest.approx(1.0)
+    assert cleared["fp_new_gap_frac"] == pytest.approx(1.0)
+    assert kept["fp_residual_frac"] == pytest.approx(1.0)
+    assert line["fp_new_gap_frac"] == pytest.approx(0.5, abs=0.03)
+    assert line["fp_residual_frac"] == pytest.approx(0.5, abs=0.03)
+    # 2018 failed, so a shot of 2019 takes 2020, where the cut is back at 3 m.
+    assert cleared["fp_year"] == 2020 and cleared["fp_days_apart"] == 396
+    assert cleared["fp_chm_mean"] == pytest.approx(3.0, abs=0.01)
+    assert cleared["fp_cover"] == pytest.approx(1.0)
+    assert cleared["fp_agb_mg_ha"] == 0.0
+    assert kept["fp_year"] == 2014 and kept["fp_days_apart"] == -335
+    assert kept["fp_chm_p98"] == pytest.approx(20.0, abs=0.01)
+    assert kept["fp_ref_chm_mean"] == pytest.approx(20.0, abs=0.01)
+    assert kept["fp_agb_mg_ha"] == pytest.approx(1.0 / (np.pi * 12.5**2 / 1e4))
+    table = tables.patch_shots_table(
+        rows.reset_index(), layer="blk__m", unit=UNIT, run_id="blk__m__k"
+    )
+    assert list(table.columns) == schema.column_names("patch_shots")
+    assert list(table["shot_number"]) == [11, 12, 13]
+
+
 def test_split_without_reference_forest_compares_years_as_they_are(
     tmp_path: Path,
 ) -> None:
@@ -241,6 +391,8 @@ def test_repeat_table_finds_the_later_loss() -> None:
     assert str(repeats.loc["a", "repeat_date_a"]) == "2018-07-01"
     assert repeats.loc["b", "prior_share"] == pytest.approx(1.0)
     assert repeats.loc["b", "repeat_share"] == 0.0
+    # Patch B belongs to the last interval: nothing later was mapped.
+    assert repeats.loc["a", "later_mapped"] and not repeats.loc["b", "later_mapped"]
 
 
 def test_tables_have_the_listed_columns(store, tmp_path: Path) -> None:
@@ -283,6 +435,10 @@ def test_tables_have_the_listed_columns(store, tmp_path: Path) -> None:
     assert row["cover_regained"] == pytest.approx(0.5, abs=0.02)
     assert row["years_since_dist_last"] == 4
     assert row["shape_index"] == pytest.approx(4 / (2 * np.sqrt(np.pi)), abs=0.02)
+    assert row["outline_parts"] == 1
+    assert (str(row["pre_date"]), str(row["post_date"])) == ("2014-07-01", "2016-07-01")
+    assert row["repeat_code"] == 1
+    assert patches.set_index("patch_id").loc["b", "repeat_code"] == 9
 
     status = tables.write_unit(tmp_path / "run", UNIT, years, patches, seconds=1.0)
     assert json.loads(status.read_text())["patch_years"] == len(years)
@@ -580,7 +736,12 @@ def _block(store, tmp_path: Path, monkeypatch):
     path.parent.mkdir(parents=True)
     layer.to_file(path, driver="GPKG")
     monkeypatch.setattr(
-        crowns_module, "year_crowns", lambda *a, **k: crowns_module._empty()
+        crowns_module,
+        "segment_year",
+        lambda *a, **k: (
+            crowns_module._empty(),
+            crowns_module._empty(crowns_module.RING_COLUMNS),
+        ),
     )
     return BlockSpec(
         layer_path=path,

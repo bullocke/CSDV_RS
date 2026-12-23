@@ -1,6 +1,7 @@
 """csdv_core.recovery.schema: the columns of the recovery tables.
 
-The columns of ``patches``, ``patch_years`` and ``runs`` are listed once, in
+The columns of ``patches``, ``patch_years``, ``runs``, ``sites`` and ``patch_shots`` are
+listed once, in
 ``csdv_core/config/recovery_columns.yaml``. This module reads that file and
 brings a DataFrame into the form of a table: every column of the list, in
 order and with its type, and no other. Columns that a run does not fill (the
@@ -30,7 +31,7 @@ __all__ = [
     "schema_version",
 ]
 
-TABLES = ("patches", "patch_years", "runs")
+TABLES = ("patches", "patch_years", "runs", "sites", "patch_shots")
 _PANDAS = {
     "string": "string",
     "bool": "boolean",

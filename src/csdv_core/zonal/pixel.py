@@ -34,6 +34,7 @@ __all__ = [
     "crown_fraction",
     "gap_fraction",
     "gap_persistence",
+    "gap_persistence_of_gaps",
     "height_band_fraction",
     "height_stats",
     "mid_canopy_fraction",
@@ -207,3 +208,42 @@ def gap_persistence(
         return float("nan")
     joint_gap = both_valid & (a < height_threshold_m) & (b < height_threshold_m)
     return float(joint_gap.sum()) / float(n_both)
+
+
+def gap_persistence_of_gaps(
+    chm_a: np.ndarray,
+    chm_b: np.ndarray,
+    mask: np.ndarray,
+    *,
+    height_threshold_m: float = CANOPY_HEIGHT_THRESHOLD_M,
+) -> float:
+    """Share of the gap pixels of the later date that were gap at the earlier one.
+
+    :func:`gap_persistence` divides the same pixels by the whole stand. Here
+    the denominator is the gap of ``chm_b`` alone, so the value says how much
+    of today's gap is old, whatever the size of the gap.
+
+    Args:
+        chm_a: Canopy height at the earlier date, metres.
+        chm_b: Canopy height at the later date, on the same grid.
+        mask: Boolean in-stand mask of the same shape.
+        height_threshold_m: Height below which a pixel is gap.
+
+    Returns:
+        A share from 0 to 1. NaN when no in-stand pixel valid at both dates
+        is gap at the later date.
+
+    Raises:
+        ValueError: If the two arrays or the mask disagree on shape.
+    """
+    a = np.asarray(chm_a, dtype=np.float32)
+    b = np.asarray(chm_b, dtype=np.float32)
+    if a.shape != b.shape:
+        raise ValueError(f"gap_persistence shape mismatch: {a.shape} vs {b.shape}")
+    if a.shape != mask.shape:
+        raise ValueError(f"Array shape {a.shape} does not match mask {mask.shape}")
+    gap_now = mask & np.isfinite(a) & np.isfinite(b) & (b < height_threshold_m)
+    n_gap = int(gap_now.sum())
+    if n_gap == 0:
+        return float("nan")
+    return float((gap_now & (a < height_threshold_m)).sum()) / float(n_gap)

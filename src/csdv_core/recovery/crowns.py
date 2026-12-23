@@ -10,8 +10,13 @@ applied: the raw value is stored, so a factor is a multiplication later.
 
 Crowns are kept as tree-top points with their attributes, not as outlines.
 
+The crowns within :data:`RING_CROWN_M` of a patch are kept a second time, in
+a small table of their own, each once and whether inside a patch or not. The
+metrics take the biomass of the reference forest from them.
+
 Inputs: an open year raster, the unit's grid and its patches. Outputs: a
-DataFrame of crowns, one row per crown and patch that holds its tree top.
+DataFrame of crowns, one row per crown and patch that holds its tree top, and
+the table of crowns near the patches.
 """
 
 from __future__ import annotations
@@ -30,8 +35,11 @@ logger = logging.getLogger(__name__)
 __all__ = [
     "BLOCK_CELLS",
     "CROWN_COLUMNS",
+    "RING_COLUMNS",
+    "RING_CROWN_M",
     "SEGMENT_RING_M",
     "crown_settings",
+    "segment_year",
     "year_crowns",
 ]
 
@@ -39,6 +47,10 @@ __all__ = [
 #: default parameters (three crown radii and the smoothing kernel, 37.8 m),
 #: rounded up.
 SEGMENT_RING_M = 40.0
+#: Crowns this close to a patch are kept for the reference forest, metres.
+#: Beyond it a crown's neighbours may lie in the blanked ground.
+RING_CROWN_M = 25.0
+RING_COLUMNS = ["year", "seed_x", "seed_y", "apex_h_m", "agb_kg"]
 #: Cells along one side of a segmentation block.
 BLOCK_CELLS = 4
 CROWN_COLUMNS = [
@@ -69,10 +81,10 @@ def crown_settings() -> dict[str, str]:
     }
 
 
-def _empty() -> Any:
+def _empty(columns: list[str] = CROWN_COLUMNS) -> Any:
     import pandas as pd
 
-    return pd.DataFrame({c: [] for c in CROWN_COLUMNS})
+    return pd.DataFrame({c: [] for c in columns})
 
 
 def year_crowns(
@@ -87,6 +99,31 @@ def year_crowns(
 ) -> Any:
     """Crowns of one year whose tree top lies inside a patch.
 
+    The first table of :func:`segment_year`, which has the arguments.
+    """
+    return segment_year(
+        dataset,
+        grid,
+        patches,
+        year,
+        biome_layer=biome_layer,
+        biome=biome,
+        lonlat_bounds=lonlat_bounds,
+    )[0]
+
+
+def segment_year(
+    dataset: Any,
+    grid: UnitGrid,
+    patches: Any,
+    year: int,
+    *,
+    biome_layer: Any | None = None,
+    biome: str | None = None,
+    lonlat_bounds: tuple[float, float, float, float] | None = None,
+) -> tuple[Any, Any]:
+    """Crowns of one year in the patches, and the crowns near the patches.
+
     Args:
         dataset: The unit's open raster of that year.
         grid: The unit's grid.
@@ -99,8 +136,10 @@ def year_crowns(
             needed with ``biome_layer``.
 
     Returns:
-        DataFrame with :data:`CROWN_COLUMNS`. A crown inside two patches (two
-        intervals on the same ground) has two rows.
+        ``(crowns, ring)``. ``crowns`` has :data:`CROWN_COLUMNS`, and a crown
+        inside two patches (two intervals on the same ground) has two rows.
+        ``ring`` has :data:`RING_COLUMNS` and one row per crown within
+        :data:`RING_CROWN_M` of a patch, those inside a patch included.
 
     Raises:
         ValueError: If neither a biome layer nor a biome name is given.
@@ -176,33 +215,53 @@ def year_crowns(
                     )
                 )
     if not found:
-        return _empty()
+        return _empty(), _empty(RING_COLUMNS)
     crowns = pd.concat(found, ignore_index=True)
-    points = gpd.GeoDataFrame(
-        crowns,
-        geometry=gpd.points_from_xy(crowns["seed_x"], crowns["seed_y"]),
-        crs=crs,
-    )
-    inside = gpd.sjoin(
-        points, patches[["patch_id", "geometry"]], predicate="within", how="inner"
-    )
-    if inside.empty:
-        return _empty()
     if biome_layer is not None:
         if lonlat_bounds is None:
             raise ValueError("lonlat_bounds is needed with a biome layer")
         from naipcrowns.national.biomes import crown_biomes
 
-        names = crown_biomes(
-            inside["seed_x"].to_numpy(),
-            inside["seed_y"].to_numpy(),
+        crowns["biome"] = crown_biomes(
+            crowns["seed_x"].to_numpy(),
+            crowns["seed_y"].to_numpy(),
             crs,
             lonlat_bounds,
             biome_layer,
         )
     else:
-        names = np.full(len(inside), biome, dtype=object)
-    model, _ = model_biomes(names)
+        crowns["biome"] = np.full(len(crowns), biome, dtype=object)
+    crowns["model_biome"], _ = model_biomes(crowns["biome"].to_numpy(dtype=object))
+    crowns["agb_kg"] = crown_agb_kg(
+        crowns["apex_h_m"].to_numpy(),
+        crowns["crown_diam_m"].to_numpy(),
+        crowns["model_biome"].to_numpy(dtype=object),
+    ).astype("float32")
+    points = gpd.GeoDataFrame(
+        crowns,
+        geometry=gpd.points_from_xy(crowns["seed_x"], crowns["seed_y"]),
+        crs=crs,
+    )
+    close = shapely.STRtree(patches.geometry.values).query(
+        points.geometry.values, predicate="dwithin", distance=RING_CROWN_M
+    )[0]
+    ring = crowns.iloc[np.unique(close)]
+    ring = pd.DataFrame(
+        {
+            "year": int(year),
+            "seed_x": ring["seed_x"].to_numpy(),
+            "seed_y": ring["seed_y"].to_numpy(),
+            "apex_h_m": ring["apex_h_m"].to_numpy(dtype="float32"),
+            "agb_kg": ring["agb_kg"].to_numpy(dtype="float32"),
+        }
+    )[RING_COLUMNS]
+    inside = gpd.sjoin(
+        points, patches[["patch_id", "geometry"]], predicate="within", how="inner"
+    )
+    if inside.empty:
+        return _empty(), ring
+    names = inside["biome"].to_numpy(dtype=object)
+    model = inside["model_biome"].to_numpy(dtype=object)
     out = pd.DataFrame(
         {
             "patch_id": inside["patch_id"].to_numpy(),
@@ -212,22 +271,20 @@ def year_crowns(
             "apex_h_m": inside["apex_h_m"].to_numpy(dtype="float32"),
             "crown_diam_m": inside["crown_diam_m"].to_numpy(dtype="float32"),
             "area_m2": inside["area_m2"].to_numpy(dtype="float32"),
-            "agb_kg": crown_agb_kg(
-                inside["apex_h_m"].to_numpy(),
-                inside["crown_diam_m"].to_numpy(),
-                model,
-            ).astype("float32"),
+            "agb_kg": inside["agb_kg"].to_numpy(dtype="float32"),
             "biome": names,
             "model_biome": model,
         }
     )
     logger.info(
-        "Unit %s, %d: %d crowns in patches (%d segmented), halo %d px, ring %.0f m",
+        "Unit %s, %d: %d crowns in patches, %d near them (%d segmented), "
+        "halo %d px, ring %.0f m",
         grid.unit,
         year,
         len(out),
+        len(ring),
         len(crowns),
         halo,
         math.ceil(SEGMENT_RING_M),
     )
-    return out[CROWN_COLUMNS]
+    return out[CROWN_COLUMNS], ring

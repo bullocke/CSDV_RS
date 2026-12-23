@@ -195,6 +195,25 @@ def _readme(
             if result["dates_run"]
             else []
         ),
+        *(
+            [
+                f"| `sites.parquet` | {result['n_sites']:,} | One row per patch: "
+                "terrain, soil, climate, land cover, water, roads, ownership and "
+                "earlier disturbance, from public maps |"
+            ]
+            if result.get("n_sites")
+            else []
+        ),
+        *(
+            [
+                f"| `patch_shots.parquet` | {result['n_patch_shots']:,} | One row "
+                "per patch and GEDI shot whose footprint touches it: the residual "
+                "canopy and new gap inside the footprint, and the heights there in "
+                "the image year nearest to the shot |"
+            ]
+            if result.get("n_patch_shots")
+            else []
+        ),
         "| `columns.csv` | | Every column with its type, unit, definition and the "
         "field of the per-polygon form it fills |",
         "| `release.json` | | Counts, sizes and the runs of the release |",
@@ -253,6 +272,7 @@ def build_release(
     note: str = "",
     overwrite: bool = False,
     dates: Path | str | None = None,
+    sites: Path | str | None = None,
 ) -> ReleaseResult:
     """Collect runs into a release folder.
 
@@ -267,6 +287,8 @@ def build_release(
             release that someone reads is never edited.
         dates: ``dates.parquet`` of the patch layer. The windows of its dated
             patches go into the tables, and the file into the folder.
+        sites: ``sites.parquet`` of the patch layer, the table of the Site
+            Context tab. Its rows for the release's patches go into the folder.
 
     Returns:
         What was written.
@@ -284,8 +306,14 @@ def build_release(
     if out.exists() and not overwrite:
         raise FileExistsError(f"Release {out} exists. Give a new name.")
     all_patches, all_years, all_runs, all_units = [], [], [], []
+    all_shots = []
     for run_dir in run_dirs:
         patches, years, runs, units = read_run(run_dir)
+        all_shots.extend(
+            pd.read_parquet(path)
+            for path in (Path(run_dir) / "shots" / f"{u}.parquet" for u in units)
+            if path.exists()
+        )
         all_patches.append(patches)
         all_years.append(years)
         all_runs.append(runs)
@@ -325,6 +353,24 @@ def build_release(
     )
     runs.to_parquet(part / "runs.parquet", index=False)
     columns = schema.columns_frame()
+    n_shots = n_sites = 0
+    if all_shots:
+        shots = pd.concat(all_shots, ignore_index=True).sort_values(
+            ["layer", "unit", "patch_id", "shot_number"]
+        )
+        shots.to_parquet(part / "patch_shots.parquet", index=False, compression="zstd")
+        n_shots = len(shots)
+    else:
+        columns = columns[columns["table"] != "patch_shots"]
+    if sites is not None:
+        keys = patches[["layer", "patch_id"]]
+        site_rows = keys.merge(pd.read_parquet(sites), on=["layer", "patch_id"])
+        schema.conform(site_rows, "sites").to_parquet(
+            part / "sites.parquet", index=False, compression="zstd"
+        )
+        n_sites = len(site_rows)
+    else:
+        columns = columns[columns["table"] != "sites"]
     if dated is not None:
         dated.sort_values(["layer", "unit", "patch_id"]).to_parquet(
             part / "dates.parquet", index=False, compression="zstd"
@@ -340,6 +386,8 @@ def build_release(
         "n_units": len(set(all_units)),
         "n_patches": len(patches),
         "n_patch_years": len(years),
+        "n_patch_shots": n_shots,
+        "n_sites": n_sites,
         "n_dated": 0 if dated is None else int((dated["date_status"] == "dated").sum()),
         "dates_run": "" if dated is None else str(dated["run_id"].iloc[0]),
         "years": ", ".join(str(y) for y in sorted(years["year"].unique())),

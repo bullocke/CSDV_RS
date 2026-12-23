@@ -70,6 +70,9 @@ class BlockSpec:
         runs_root: Folder that holds the run folders.
         biome_layer: Biome layer of ``naipcrowns biomes``, or None.
         biome: One biome for every crown, used when there is no layer.
+        gedi: Folder of GEDI shots by unit (``<unit>.parquet`` with
+            ``shot_number``, ``time``, ``lon`` and ``lat``), or None. With
+            it a run writes the table ``patch_shots``.
     """
 
     layer_path: Path
@@ -78,6 +81,7 @@ class BlockSpec:
     runs_root: Path
     biome_layer: Path | None = None
     biome: str | None = None
+    gedi: Path | None = None
 
     @property
     def model(self) -> str:
@@ -350,6 +354,37 @@ def _patch_biomes(own: Any, lonlat: tuple[float, ...], layer: Any, biome: Any) -
     )
 
 
+def _unit_shots(folder: Path, own: Any, unit: str, epsg: int) -> Any:
+    """GEDI shots on the ground of a unit's patches, in the unit's grid CRS.
+
+    Reads the file of the unit and those of the other quads its patches
+    reach into. A quad without a file has no shots.
+
+    Returns:
+        DataFrame with ``shot_number``, ``time``, ``x`` and ``y``.
+    """
+    import pandas as pd
+    from pyproj import Transformer
+
+    names = {unit}
+    if "units" in own.columns:
+        for value in own["units"].dropna().unique():
+            names.update(str(value).split("+"))
+    parts = [
+        pd.read_parquet(path, columns=["shot_number", "time", "lon", "lat"])
+        for path in (Path(folder) / f"{name}.parquet" for name in sorted(names))
+        if path.exists()
+    ]
+    if not parts:
+        return pd.DataFrame({"shot_number": [], "time": [], "x": [], "y": []})
+    shots = pd.concat(parts, ignore_index=True).drop_duplicates("shot_number")
+    to_grid = Transformer.from_crs(4326, epsg, always_xy=True)
+    shots["x"], shots["y"] = to_grid.transform(
+        shots["lon"].to_numpy(), shots["lat"].to_numpy()
+    )
+    return shots[["shot_number", "time", "x", "y"]]
+
+
 def compute_step(
     spec: BlockSpec,
     unit: str,
@@ -383,9 +418,9 @@ def compute_step(
     import rasterio
 
     from csdv_core.recovery import tables
-    from csdv_core.recovery.crowns import year_crowns
+    from csdv_core.recovery.crowns import segment_year
     from csdv_core.recovery.fetch import cell_table, year_path, years_on_disk
-    from csdv_core.recovery.metrics import MetricSettings, unit_records
+    from csdv_core.recovery.metrics import MetricSettings, shot_records
     from csdv_core.recovery.version import run_key, run_versions
 
     chosen = settings or MetricSettings()
@@ -427,6 +462,7 @@ def compute_step(
     own_utm, near_utm = own.to_crs(epsg), near.to_crs(epsg)
     key = run_id.rsplit("__", 1)[-1]
     crowns: dict[int, Any] = {}
+    ring_crowns: dict[int, Any] = {}
     cells = {year: cell_table(spec.store, unit, year) for year in years}
     start = time.perf_counter()
     with contextlib.ExitStack() as stack:
@@ -436,10 +472,12 @@ def compute_step(
         }
         for year in years:
             kept = Path(spec.store) / unit / f"crowns_{key}_{year}.parquet"
-            if kept.exists() and not overwrite:
+            kept_ring = kept.with_name(f"ring_crowns_{key}_{year}.parquet")
+            if kept.exists() and kept_ring.exists() and not overwrite:
                 crowns[year] = pd.read_parquet(kept)
+                ring_crowns[year] = pd.read_parquet(kept_ring)
                 continue
-            crowns[year] = year_crowns(
+            crowns[year], ring_crowns[year] = segment_year(
                 datasets[year],
                 grid,
                 own_utm,
@@ -448,19 +486,25 @@ def compute_step(
                 biome=spec.biome,
                 lonlat_bounds=lonlat,
             )
-            part = kept.with_name(kept.name + ".part")
-            crowns[year].to_parquet(part, index=False)
-            part.replace(kept)
+            # The table of the patches is written last: it marks the year done.
+            for path, table in ((kept_ring, ring_crowns[year]), (kept, crowns[year])):
+                part = path.with_name(path.name + ".part")
+                table.to_parquet(part, index=False)
+                part.replace(path)
         crown_seconds = time.perf_counter() - start
         start = time.perf_counter()
-        raw_years, raw_patches, _ = unit_records(
+        raw_years, raw_patches, _, raw_shots = shot_records(
             datasets,
             grid,
             near_utm,
             crowns=crowns,
+            ring_crowns=ring_crowns,
             cells=cells,
             only=own["patch_id"].tolist(),
             settings=chosen,
+            shots=(
+                None if spec.gedi is None else _unit_shots(spec.gedi, own, unit, epsg)
+            ),
         )
         metric_seconds = time.perf_counter() - start
 
@@ -533,6 +577,13 @@ def compute_step(
         patches,
         seconds=crown_seconds + metric_seconds,
         extra=extra,
+        shots=(
+            None
+            if spec.gedi is None
+            else tables.patch_shots_table(
+                raw_shots, layer=layer_name, unit=unit, run_id=run_id
+            )
+        ),
     )
 
 
