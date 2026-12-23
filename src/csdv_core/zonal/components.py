@@ -61,6 +61,7 @@ __all__ = [
     "distance_to_residual",
     "gap_patches",
     "height_by_distance",
+    "lowered_canopy",
     "patch_table",
     "variance_decomposition",
 ]
@@ -72,6 +73,8 @@ def classify_components(
     *,
     chm_ref: np.ndarray | None = None,
     threshold_m: float = CANOPY_HEIGHT_THRESHOLD_M,
+    keep_fraction: float | None = None,
+    height_scale: float = 1.0,
 ) -> np.ndarray:
     """Sort in-stand pixels into residual canopy and gaps.
 
@@ -81,11 +84,24 @@ def classify_components(
     Without a reference the first post-disturbance date alone decides: canopy
     is residual, everything else is a new gap.
 
+    With ``keep_fraction`` the residual canopy must also have kept that share
+    of its own height: ``chm_post / height_scale >= keep_fraction * chm_ref``.
+    Former canopy that fails this is a new gap even where it stays at or above
+    the threshold (:func:`lowered_canopy` finds those pixels). A tree that
+    fell from 20 m to 5 m is then lost canopy and not a survivor.
+
     Args:
         chm_post: Canopy height at the first post-disturbance date, metres.
         mask: Boolean in-stand mask of the same shape.
         chm_ref: Canopy height at the last pre-disturbance date, or None.
         threshold_m: Canopy height threshold.
+        keep_fraction: Share of its reference height that residual canopy
+            must keep, above 0 and at most 1. None: the threshold alone
+            decides. It has no effect without ``chm_ref``.
+        height_scale: How the height model of the post date reads against the
+            one of the reference date on forest that did not change (post
+            over reference). Height models of two flights differ in level, so
+            the post heights are divided by it before the comparison.
 
     Returns:
         uint8 array of component codes, ``OUTSIDE`` beyond the stand or where
@@ -94,6 +110,10 @@ def classify_components(
     post = np.asarray(chm_post, dtype=np.float32)
     if post.shape != mask.shape:
         raise ValueError(f"Array shape {post.shape} does not match mask {mask.shape}")
+    if keep_fraction is not None and not 0.0 < keep_fraction <= 1.0:
+        raise ValueError(f"keep_fraction must be in (0, 1], got {keep_fraction}")
+    if not (np.isfinite(height_scale) and height_scale > 0.0):
+        raise ValueError(f"height_scale must be positive, got {height_scale}")
     valid = mask & np.isfinite(post)
     post_canopy = post >= threshold_m
     out = np.zeros(post.shape, dtype=np.uint8)
@@ -106,10 +126,44 @@ def classify_components(
         raise ValueError(f"Reference shape {ref.shape} does not match {post.shape}")
     valid &= np.isfinite(ref)
     ref_canopy = ref >= threshold_m
-    out[valid & ref_canopy & post_canopy] = RESIDUAL
-    out[valid & ref_canopy & ~post_canopy] = NEW_GAP
+    kept = post_canopy
+    if keep_fraction is not None:
+        with np.errstate(invalid="ignore"):
+            kept = post_canopy & (post / height_scale >= keep_fraction * ref)
+    out[valid & ref_canopy & kept] = RESIDUAL
+    out[valid & ref_canopy & ~kept] = NEW_GAP
     out[valid & ~ref_canopy] = PREEXISTING_GAP
     return out
+
+
+def lowered_canopy(
+    chm_post: np.ndarray,
+    components: np.ndarray,
+    *,
+    threshold_m: float = CANOPY_HEIGHT_THRESHOLD_M,
+) -> np.ndarray:
+    """New-gap pixels that are still at or above the canopy threshold.
+
+    These exist only where :func:`classify_components` ran with
+    ``keep_fraction``: former canopy that lost too much height to count as
+    residual and is not open ground either. Their share says how much the
+    new gaps owe to that rule.
+
+    Args:
+        chm_post: Canopy height at the first post-disturbance date, metres.
+        components: Codes from :func:`classify_components` for that date.
+        threshold_m: Canopy height threshold.
+
+    Returns:
+        Boolean array of the shape of ``components``.
+    """
+    post = np.asarray(chm_post, dtype=np.float32)
+    if post.shape != components.shape:
+        raise ValueError(
+            f"Array shape {post.shape} does not match components {components.shape}"
+        )
+    with np.errstate(invalid="ignore"):
+        return (components == NEW_GAP) & (post >= threshold_m)
 
 
 def _nan_stats() -> dict[str, float]:

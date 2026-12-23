@@ -12,8 +12,15 @@
 # Words used below. "Canopy" is a height of 2 m or more. "Image year" is the
 # NAIP program year of a height model. "Before year" and "after year" are the
 # years a patch's values before and after the loss are taken from (patches:
-# pre_year, post_year).
-version: 1
+# pre_year, post_year). "Residual canopy" is canopy in the before year and in
+# the after year that kept at least half of its height, with the after year
+# put on the scale of the before year (patches: comp_height_scale). "New gap"
+# is all other canopy of the before year, whether it is under 2 m in the after
+# year or only lowered (patches: lowered_frac).
+#
+# Version 2 (2026-12-22): residual canopy must keep half of its height.
+# New columns comp_height_scale and lowered_frac.
+version: 2
 protocol_version: 1
 
 tables:
@@ -73,12 +80,12 @@ tables:
       - {name: agb_mg, type: float32, unit: Mg, group: biomass, form: "", definition: "Sum of the raw crown biomass of the patch's crowns (crown allometry of the biome, no factor K). Provisional."}
       - {name: agb_mg_ha, type: float32, unit: Mg/ha, group: biomass, form: "", definition: "agb_mg per hectare of the patch that has a height."}
 
-      - {name: resid_cover, type: float32, unit: fraction, group: components, form: "Components: crown_fraction", definition: "Canopy cover of the residual canopy (canopy in the before year and in the after year) in this year."}
+      - {name: resid_cover, type: float32, unit: fraction, group: components, form: "Components: crown_fraction", definition: "Canopy cover of the residual canopy (canopy in the before year that kept at least half of its height in the after year) in this year."}
       - {name: resid_height_median, type: float32, unit: m, group: components, form: "Components: height_median", definition: "Median height of every pixel of the residual canopy."}
       - {name: resid_height_p90, type: float32, unit: m, group: components, form: "Components: height_p90", definition: "90th percentile of the height of the residual canopy."}
       - {name: resid_height_sd, type: float32, unit: m, group: components, form: "Components: height_sd", definition: "Standard deviation of the height of the residual canopy."}
       - {name: resid_loss_frac, type: float32, unit: fraction, group: components, form: "Components: residual_loss_frac", definition: "Share of the residual canopy that is gap in this year. Empty before the after year."}
-      - {name: newgap_cover, type: float32, unit: fraction, group: components, form: "Components: crown_fraction", definition: "Canopy cover of the new gaps (canopy in the before year, gap in the after year) in this year. The share of the lost canopy that is canopy again."}
+      - {name: newgap_cover, type: float32, unit: fraction, group: components, form: "Components: crown_fraction", definition: "Canopy cover of the new gaps (canopy in the before year that is gap or lost more than half of its height in the after year) in this year. Above zero in the after year where lowered canopy stays at 2 m or more (patches: lowered_frac), so read it against that year."}
       - {name: newgap_height_median, type: float32, unit: m, group: components, form: "Components: height_median", definition: "Median height of every pixel of the new gaps."}
       - {name: newgap_height_p90, type: float32, unit: m, group: components, form: "Components: height_p90", definition: "90th percentile of the height of the new gaps."}
       - {name: newgap_height_sd, type: float32, unit: m, group: components, form: "Components: height_sd", definition: "Standard deviation of the height of the new gaps."}
@@ -166,10 +173,12 @@ tables:
       - {name: model_biome, type: string, unit: "", group: shape, form: "", definition: "Biome whose allometry is used. Differs from biome where a biome borrows a model."}
 
       - {name: comp_basis, type: string, unit: "", group: components, form: "", definition: "How the patch was split into residual canopy and gaps: pre_post (both years), post_only (no before year, canopy of the after year is residual) or empty."}
-      - {name: residual_frac, type: float32, unit: fraction, group: components, form: "Post-Disturbance: residual_frac", definition: "Share of the patch that is canopy in the before year and in the after year."}
-      - {name: new_gap_frac, type: float32, unit: fraction, group: components, form: "Post-Disturbance: new_gap_frac", definition: "Share of the patch that is canopy in the before year and gap in the after year."}
+      - {name: comp_height_scale, type: float32, unit: ratio, group: components, form: "", definition: "Mean height of the reference forest in the after year over that in the before year. The heights of the after year are divided by it before the split. Empty where a year has no reference: the two years are then compared as they are."}
+      - {name: residual_frac, type: float32, unit: fraction, group: components, form: "Post-Disturbance: residual_frac", definition: "Share of the patch that is residual canopy: canopy in the before year and in the after year, with at least half of its height of the before year kept."}
+      - {name: new_gap_frac, type: float32, unit: fraction, group: components, form: "Post-Disturbance: new_gap_frac", definition: "Share of the patch that is a new gap: canopy in the before year that is gap in the after year or lost more than half of its height."}
+      - {name: lowered_frac, type: float32, unit: fraction, group: components, form: "", definition: "Part of new_gap_frac that is still canopy (2 m or more) in the after year: canopy that lost more than half of its height. new_gap_frac minus this is the share under 2 m. Empty without a before year."}
       - {name: preexisting_gap_frac, type: float32, unit: fraction, group: components, form: "", definition: "Share of the patch that was gap in the before year."}
-      - {name: canopy_loss_frac, type: float32, unit: fraction, group: components, form: "Post-Disturbance: canopy_loss_frac", definition: "Share of the canopy pixels of the before year that are gap in the after year."}
+      - {name: canopy_loss_frac, type: float32, unit: fraction, group: components, form: "Post-Disturbance: canopy_loss_frac", definition: "Share of the canopy pixels of the before year that are new gap in the after year: new_gap_frac over the sum of residual_frac and new_gap_frac."}
       - {name: gap_patch_count, type: int32, unit: count, group: components, form: "Post-Disturbance: gap_patch_count", definition: "Connected new gaps of 9 square metres or more."}
       - {name: gap_patch_area_mean, type: float32, unit: m2, group: components, form: "Post-Disturbance: gap_patch_area_mean", definition: "Mean area of those gaps."}
       - {name: gap_patch_area_p90, type: float32, unit: m2, group: components, form: "Post-Disturbance: gap_patch_area_p90", definition: "90th percentile of their area."}

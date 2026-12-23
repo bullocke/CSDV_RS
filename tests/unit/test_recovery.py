@@ -56,8 +56,28 @@ def _heights(grid, year: int) -> np.ndarray:
     return arr
 
 
-@pytest.fixture()
-def store(tmp_path: Path):
+def _lowered_heights(grid, year: int) -> np.ndarray:
+    """Patch A from 2016: east half cleared, one quarter lowered, one thinned.
+
+    The 2016 flight reads every height at 0.8 of the other flights. The south
+    west quarter falls from 20 to 6 m and the north west quarter to 11 m,
+    which is 8.8 m as the 2016 flight reads it.
+    """
+    arr = np.full((grid.height, grid.width), 20.0, dtype="float32")
+    if year >= 2016:
+        for bounds, height in (
+            ((X0 + 150, Y0 + 120, X0 + 180, Y0 + 180), 0.5),
+            ((X0 + 120, Y0 + 120, X0 + 150, Y0 + 150), 6.0),
+            ((X0 + 120, Y0 + 150, X0 + 150, Y0 + 180), 11.0),
+        ):
+            r0, c0, r1, c1 = box_window(grid, box(*bounds).bounds)
+            arr[r0:r1, c0:c1] = height
+    if year == 2016:
+        arr *= 0.8
+    return arr
+
+
+def _write_store(tmp_path: Path, heights=_heights):
     patches = _patches()
     grid = unit_grid(UNIT, patches, EPSG)
     for year in YEARS:
@@ -78,8 +98,13 @@ def store(tmp_path: Path):
             blockxsize=CELL_PX,
             blockysize=CELL_PX,
         ) as dst:
-            dst.write((_heights(grid, year) * 100).round().astype("uint16"), 1)
+            dst.write((heights(grid, year) * 100).round().astype("uint16"), 1)
     return tmp_path, grid, patches
+
+
+@pytest.fixture()
+def store(tmp_path: Path):
+    return _write_store(tmp_path)
 
 
 def _records(store, **kwargs):
@@ -141,6 +166,45 @@ def test_records_follow_a_loss_and_flag_a_failed_year(store) -> None:
     assert row["canopy_loss_frac"] == pytest.approx(0.5, abs=0.02)
     assert row["gap_patch_count"] == 1
     assert len(timing) == 2
+
+
+def test_lowered_canopy_is_new_gap_and_flights_share_a_scale(tmp_path: Path) -> None:
+    lowered = _write_store(tmp_path, _lowered_heights)
+    years, patches, _ = _records(lowered, only=["a"])
+    row = patches.iloc[0]
+    assert (row["pre_year"], row["post_year"]) == (2014, 2016)
+    assert row["comp_height_scale"] == pytest.approx(0.8, abs=0.005)
+    # The thinned quarter (11 of 20 m) is residual only on the common scale.
+    assert row["residual_frac"] == pytest.approx(0.25, abs=0.02)
+    assert row["new_gap_frac"] == pytest.approx(0.75, abs=0.02)
+    assert row["lowered_frac"] == pytest.approx(0.25, abs=0.02)
+    assert row["canopy_loss_frac"] == pytest.approx(0.75, abs=0.02)
+    a = years.set_index("year")
+    # A third of the new gaps is lowered canopy of 2 m or more.
+    assert a.loc[2016, "newgap_cover"] == pytest.approx(1 / 3, abs=0.02)
+    assert a.loc[2016, "resid_cover"] == pytest.approx(1.0)
+
+    # The rule of the protocol: canopy of 2 m or more in both years.
+    _, plain, _ = _records(
+        lowered, only=["a"], settings=MetricSettings(resid_keep_fraction=1e-6)
+    )
+    assert plain.iloc[0]["residual_frac"] == pytest.approx(0.5, abs=0.02)
+    assert plain.iloc[0]["lowered_frac"] == pytest.approx(0.0, abs=1e-6)
+
+
+def test_split_without_reference_forest_compares_years_as_they_are(
+    tmp_path: Path,
+) -> None:
+    lowered = _write_store(tmp_path, _lowered_heights)
+    _, patches, _ = _records(
+        lowered, only=["a"], settings=MetricSettings(min_ref_pixels=10**9)
+    )
+    row = patches.iloc[0]
+    assert row["comp_basis"] == "pre_post"
+    assert np.isnan(row["comp_height_scale"])
+    # 8.8 m is under half of 20 m, so the thinned quarter is lost as well.
+    assert row["residual_frac"] == pytest.approx(0.0, abs=0.02)
+    assert row["lowered_frac"] == pytest.approx(0.5, abs=0.02)
 
 
 def test_before_year_skips_a_failed_year(store) -> None:

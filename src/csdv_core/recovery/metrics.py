@@ -18,6 +18,9 @@ Three things are worked out here and nowhere else:
   that are not flagged low.
 * **Components.** The patch split into residual canopy and new gaps by the
   heights of those two years (:func:`csdv_core.zonal.components.classify_components`).
+  Residual canopy is canopy in both years that kept at least half of its
+  height, with the after year put on the scale of the before year by the
+  reference forest of the two.
 
 Heights are read year by year, so memory is one window of the patch at a
 time for large patches. Small windows are kept in memory and read once.
@@ -75,6 +78,9 @@ class MetricSettings:
         min_valid_share: A year is flagged partial when heights cover less
             than this share of the patch (the edge of a flight, a hole in
             the height model). Its means describe a part of the patch only.
+        resid_keep_fraction: Share of its height in the before year that
+            canopy must keep in the after year to count as residual canopy.
+            Former canopy below it is a new gap, also at 2 m or more.
         min_gap_px: Smallest new gap that is counted, in pixels (25 is 9 m2).
         slope_within_m: Distance to residual canopy within which the slope of
             gap height against distance is fitted.
@@ -95,6 +101,7 @@ class MetricSettings:
     low_height_ratio: float = 0.5
     min_flag_years: int = 3
     min_valid_share: float = 0.9
+    resid_keep_fraction: float = 0.5
     min_gap_px: int = 25
     slope_within_m: float = 10.0
     min_slope_px: int = 50
@@ -227,6 +234,23 @@ def _crown_metrics(
         in_residual = int((components[rows[ok], cols[ok]] == RESIDUAL).sum())
         out["resid_crown_density_ha"] = in_residual / area_ha if area_ha > 0 else _nan()
     return out, reasons
+
+
+def _height_scale(
+    before: Mapping[str, Any], after: Mapping[str, Any], s: MetricSettings
+) -> float | None:
+    """How the after year's height model reads against the before year's.
+
+    The ratio of the mean heights of the reference forest (after over
+    before). None when either year has too few reference pixels, so the
+    caller compares the two years as they are.
+    """
+    if min(before["ref_n_pixels"], after["ref_n_pixels"]) < s.min_ref_pixels:
+        return None
+    was, now = float(before["ref_chm_mean"]), float(after["ref_chm_mean"])
+    if not (np.isfinite(was) and np.isfinite(now) and was > 0 and now > 0):
+        return None
+    return now / was
 
 
 def _flags(
@@ -399,12 +423,20 @@ def _patch_records(
         "n_years_low": sum(1 for y in years if ref[y]["chm_flag"] == "low"),
     }
     if post_year is not None:
+        scale = (
+            _height_scale(ref[pre_year], ref[post_year], s)
+            if pre_year is not None
+            else None
+        )
         components = comp.classify_components(
             load(post_year),
             mask,
             chm_ref=None if pre_year is None else load(pre_year),
             threshold_m=canopy_m,
+            keep_fraction=s.resid_keep_fraction,
+            height_scale=1.0 if scale is None else scale,
         )
+        patch_row["comp_height_scale"] = _nan() if scale is None else scale
         n_res = int((components == comp.RESIDUAL).sum())
         n_new = int((components == comp.NEW_GAP).sum())
         n_old = int((components == comp.PREEXISTING_GAP).sum())
@@ -414,6 +446,12 @@ def _patch_records(
             patch_row["residual_frac"] = n_res / total
             patch_row["new_gap_frac"] = n_new / total
             patch_row["preexisting_gap_frac"] = n_old / total
+            if pre_year is not None:
+                lowered = comp.lowered_canopy(
+                    load(post_year), components, threshold_m=canopy_m
+                )
+                patch_row["lowered_frac"] = int(lowered.sum()) / total
+                del lowered
         if pre_year is not None and n_res + n_new:
             patch_row["canopy_loss_frac"] = n_new / (n_res + n_new)
         labels = comp.gap_patches(components, min_area_px=s.min_gap_px)

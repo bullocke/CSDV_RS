@@ -360,6 +360,30 @@ Units are inherited from the source metric. The five change metrics correspond t
 
 **Windowed variant.** `metrics/deltas.py` computes the same five differences under a `delta_` prefix, through a registry separate from the metric registry. It enforces strict alignment on shape, transform, CRS and `window_m`, and raises rather than resampling.
 
+## Residual canopy and new gaps
+
+Source module: `zonal/components.py`. Used by the recovery records (`recovery/metrics.py`), which split every patch once and then follow each part through the later image years.
+
+`classify_components` sorts the pixels of a patch by two height models, the last usable year before the loss and the first usable year after it.
+
+| Component | A pixel belongs to it when |
+|---|---|
+| Residual canopy | it is 2 m or taller in both years and kept at least half of its height |
+| New gap | it was 2 m or taller before and is not residual canopy: under 2 m after, or lowered by more than half |
+| Pre-existing gap | it was under 2 m before |
+
+**Kept height.** The test is `after / scale >= keep_fraction * before`. A crown that fell from 20 m to 5 m is lost canopy, although it still stands above the 2 m threshold. By the 2 m threshold alone, the clear harvests of Indiana kept 77% of their area as residual canopy.
+
+**Scale.** Height models of two flights differ in level on forest that did not change. `scale` is the mean height of the reference forest beside the patch in the after year over that of the before year (column `comp_height_scale`). In Indiana it lies outside 0.85 to 1.15 for 46% of the patches. Where either year has under `min_ref_pixels` reference pixels the two years are compared as they are, and the column is empty.
+
+**Lowered canopy.** New-gap pixels that are still 2 m or taller in the after year (`lowered_canopy`). Their share of the patch is the column `lowered_frac`, so `new_gap_frac - lowered_frac` is the share under 2 m. Because of them, canopy cover inside the new gaps does not start at zero: read `newgap_cover` against its value in the after year.
+
+**Parameters.** `resid_keep_fraction = 0.5` in `recovery.metrics.MetricSettings`, written into the `runs` table with the other settings of a run. `keep_fraction=None` in `classify_components` gives the 2 m threshold alone. Without a before year the after year decides alone, and the fraction has no effect.
+
+**Other meanings of gap.** `gap_fraction` and `gap_persistence` keep the 2 m meaning for every year. Only the split of a patch uses the kept height.
+
+**Chosen on.** Sixteen Indiana patches under three rules, read by eye on 2026-12-22.
+
 ---
 
 ## Satellite spectral
