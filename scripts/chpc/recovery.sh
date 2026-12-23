@@ -30,6 +30,8 @@
 #       has to know about this map.
 #       When the layer is dated (scripts/chpc/dating.sh, its dates.parquet
 #       lies beside patches.gpkg), the release takes the dates with it.
+#       The same holds for the site table: a sites.parquet beside
+#       patches.gpkg goes into the release.
 #       --only takes a few quads as a test: the release is then
 #       FOLDER_test and the page FOLDER_test, and both are replaced by the
 #       next test.
@@ -61,6 +63,10 @@
 #                               Default: $CSDV_RECOVERY_DIR/biomes/
 #                               resolve_biomes_conus.parquet, made by a small
 #                               job of the first run when it is missing.
+#   CSDV_GEDI_SHOTS             folder of GEDI shots by quad (<quad>.parquet
+#                               with shot_number, time, lon, lat). With it a
+#                               run writes the table patch_shots. Unset or
+#                               missing: no such table.
 #   CSDV_RECOVERY_FETCH_TASKS   fetch tasks at once, the connections the
 #                               archive sees (default 4).
 #   CSDV_RECOVERY_TASKS         compute tasks at once (default 40).
@@ -121,6 +127,11 @@ CURRENT="$(awk -F, -v b="$BLOCK" '$1 == b {print $2}' config/grid/default_maps.c
 HOME_DIR="${CSDV_RECOVERY_DIR:-$CSDV_STORE/recovery}"
 RUNS="$HOME_DIR/runs"
 BIOMES="${CSDV_BIOME_LAYER:-$HOME_DIR/biomes/resolve_biomes_conus.parquet}"
+if [[ -n "${CSDV_GEDI_SHOTS:-}" && ! -d "$CSDV_GEDI_SHOTS" ]]; then
+    echo "No GEDI shots at $CSDV_GEDI_SHOTS: the run writes no patch_shots." >&2
+    unset CSDV_GEDI_SHOTS
+fi
+[[ -n "${CSDV_GEDI_SHOTS:-}" ]] && export CSDV_GEDI_SHOTS
 WEB="${CSDV_RECOVERY_PAGE_DIR:-${CSDV_PUBLIC_HTML:?set CSDV_PUBLIC_HTML or CSDV_RECOVERY_PAGE_DIR in scripts/chpc/env.sh}/csdv_recovery}"
 
 # The crown and biomass code comes from naipcrowns, a sibling clone installed
@@ -228,6 +239,7 @@ N=$((N_FETCHED + N_NEW))
 
 echo "== Run $RUN_ID"
 echo "quads: $N_ALL named, $N_DONE done, $N to do ($N_NEW of them not fetched yet)"
+echo "GEDI shots: ${CSDV_GEDI_SHOTS:-none}    dates: $([[ -f "${LAYER%/*}/dates.parquet" ]] && echo yes || echo no)    sites: $([[ -f "${LAYER%/*}/sites.parquet" ]] && echo yes || echo no)"
 echo "height models: $STORE${REUSE_STORE:+, shared ground copied from $REUSE_STORE}"
 df -h "$CACHE" 2>/dev/null | tail -n 1 || true
 echo "release: $WEB/releases/$NAME    page: $WEB/$PAGE"
@@ -287,6 +299,7 @@ CLOSE_CMD+=(scripts/slurm/run_csdv_cpu.sbatch recovery collect
 [[ -n "${CSDV_PUBLIC_URL:-}" ]] &&
     CLOSE_CMD+=(--base-url "${CSDV_PUBLIC_URL%/}/csdv_recovery/releases/$NAME")
 [[ -f "${LAYER%/*}/dates.parquet" ]] && CLOSE_CMD+=(--dates "${LAYER%/*}/dates.parquet")
+[[ -f "${LAYER%/*}/sites.parquet" ]] && CLOSE_CMD+=(--sites "${LAYER%/*}/sites.parquet")
 if ((TEST)); then
     CLOSE_CMD+=(--partial --note "A test on the quads $ONLY.${NOTE:+ $NOTE}")
 elif [[ -n "$NOTE" ]]; then

@@ -53,6 +53,12 @@ def recovery() -> None:
     type=click.Path(exists=True, dir_okay=False, path_type=Path),
     help="dates.parquet of the patch layer (csdv dating).",
 )
+@click.option(
+    "--sites",
+    default=None,
+    type=click.Path(exists=True, dir_okay=False, path_type=Path),
+    help="sites.parquet of the patch layer, the table of the Site Context tab.",
+)
 def release_cmd(
     name: str,
     runs: tuple[Path, ...],
@@ -60,13 +66,14 @@ def release_cmd(
     base_url: str | None,
     note: str,
     dates: Path | None,
+    sites: Path | None,
 ) -> None:
     """Collect runs into the release NAME, a folder that is never edited."""
     from csdv_core.recovery.release import build_release
 
     _setup_logging()
     result = build_release(
-        runs, out_root, name, base_url=base_url, note=note, dates=dates
+        runs, out_root, name, base_url=base_url, note=note, dates=dates, sites=sites
     )
     click.echo(
         f"{result.path}: {result.n_patches} patches, {result.n_patch_years} patch years, "
@@ -139,6 +146,7 @@ def _spec(
     runs_root: Path | None,
     biomes: Path | None = None,
     biome: str | None = None,
+    gedi: Path | None = None,
 ):
     """The block of a command, with folders that a step does not use left empty."""
     from csdv_core.recovery.run import BlockSpec
@@ -150,6 +158,7 @@ def _spec(
         runs_root=runs_root or Path("."),
         biome_layer=biomes,
         biome=biome,
+        gedi=gedi,
     )
 
 
@@ -269,6 +278,13 @@ def fetch_cmd(
     help="Biome layer of `naipcrowns biomes`.",
 )
 @click.option(
+    "--gedi",
+    default=None,
+    type=click.Path(exists=True, file_okay=False, path_type=Path),
+    help="Folder of GEDI shots by quad (<quad>.parquet with shot_number, time, "
+    "lon, lat). With it the run writes the table patch_shots.",
+)
+@click.option(
     "--biome", default=None, help="One biome for every crown, without a layer."
 )
 @click.option("--run-id", "expect", default=None, help="Fail when the run ID differs.")
@@ -283,6 +299,7 @@ def compute_cmd(
     runs_root: Path,
     unit: str,
     biomes: Path | None,
+    gedi: Path | None,
     biome: str | None,
     expect: str | None,
     no_fetch_record: bool,
@@ -292,7 +309,7 @@ def compute_cmd(
     from csdv_core.recovery.run import compute_step
 
     _setup_logging()
-    spec = _spec(layer_path, block, store, runs_root, biomes, biome)
+    spec = _spec(layer_path, block, store, runs_root, biomes, biome, gedi)
     status = compute_step(
         spec,
         unit,
@@ -336,6 +353,12 @@ def compute_cmd(
     type=click.Path(exists=True, dir_okay=False, path_type=Path),
     help="dates.parquet of the patch layer (csdv dating).",
 )
+@click.option(
+    "--sites",
+    default=None,
+    type=click.Path(exists=True, dir_okay=False, path_type=Path),
+    help="sites.parquet of the patch layer, the table of the Site Context tab.",
+)
 def collect_cmd(
     layer_path: Path,
     block: str | None,
@@ -349,6 +372,7 @@ def collect_cmd(
     title: str | None,
     partial: bool,
     dates: Path | None,
+    sites: Path | None,
 ) -> None:
     """Close a run: its runs row and costs, then the release and the page.
 
@@ -406,6 +430,7 @@ def collect_cmd(
             note=text,
             overwrite=partial,
             dates=dates,
+            sites=sites,
         )
         click.echo(
             f"release {made.path}: {made.n_patches} patches, "
@@ -447,3 +472,122 @@ def columns_cmd(table: str | None) -> None:
     for row in frame.itertuples(index=False):
         unit = f" [{row.unit}]" if row.unit else ""
         click.echo(f"{row.table}.{row.name} ({row.type}){unit}: {row.definition}")
+
+
+@recovery.command("database")
+@click.argument(
+    "release", type=click.Path(exists=True, file_okay=False, path_type=Path)
+)
+@click.option("--database", required=True, help="Name of the database. It must exist.")
+@click.option("--host", default=None, help="Host of the server.")
+@click.option("--port", default=None, type=int)
+@click.option("--user", default=None)
+@click.option(
+    "--socket",
+    default=None,
+    type=click.Path(path_type=Path),
+    help="Socket of a local server, in place of host and port.",
+)
+@click.option(
+    "--defaults-file",
+    default=None,
+    type=click.Path(exists=True, dir_okay=False, path_type=Path),
+    help="Option file with a [client] section for user and password. Without "
+    "it the client takes the password from the variable MYSQL_PWD.",
+)
+@click.option("--program", default="mysql", help="The mysql client program.")
+@click.option(
+    "--fresh",
+    is_flag=True,
+    help="Drop the tables of the release first. Needed after a change of "
+    "columns. Other layers in the database go too. Review tables stay.",
+)
+@click.option(
+    "--inserts",
+    is_flag=True,
+    help="Send rows as INSERT statements, for a server that refuses local files.",
+)
+@click.option(
+    "--stand-replacing",
+    default=None,
+    type=float,
+    help="Share of the former canopy lost from which the form calls a loss "
+    "stand-replacing. Default: the form's setting.",
+)
+@click.option(
+    "--sql-only",
+    default=None,
+    type=click.Path(file_okay=False, path_type=Path),
+    help="Write load.sql and the data files to this folder and send nothing.",
+)
+@click.option(
+    "--work",
+    default=None,
+    type=click.Path(file_okay=False, path_type=Path),
+    help="Folder for the data files of a load. Default: a temporary folder.",
+)
+def database_cmd(
+    release: Path,
+    database: str,
+    host: str | None,
+    port: int | None,
+    user: str | None,
+    socket: Path | None,
+    defaults_file: Path | None,
+    program: str,
+    fresh: bool,
+    inserts: bool,
+    stand_replacing: float | None,
+    sql_only: Path | None,
+    work: Path | None,
+) -> None:
+    """Put the release in folder RELEASE into a MySQL database.
+
+    Makes the tables of the release, replaces the rows of its patch layers,
+    builds the form of the disturbance protocol as eight views and makes the
+    review tables where they are missing. Entries of reviewers are never
+    touched.
+    """
+    import tempfile
+
+    from csdv_core.recovery import database as db
+
+    _setup_logging()
+    settings = (
+        {} if stand_replacing is None else {"stand_replacing_frac": stand_replacing}
+    )
+    if sql_only is not None:
+        sql_only.mkdir(parents=True, exist_ok=True)
+        statements, counts = db.release_script(
+            release, sql_only, fresh=fresh, inserts=inserts, settings=settings
+        )
+        (sql_only / "load.sql").write_text("\n\n".join(statements) + "\n")
+        click.echo(f"{sql_only / 'load.sql'}: {len(statements)} statements, {counts}")
+        return
+    client = db.Client(
+        database,
+        host=host,
+        port=port,
+        user=user,
+        socket=socket,
+        defaults_file=defaults_file,
+        program=program,
+    )
+    with tempfile.TemporaryDirectory(dir=work) as folder:
+        found = db.load_release(
+            release,
+            client.run,
+            Path(folder),
+            fresh=fresh,
+            inserts=inserts,
+            settings=settings,
+        )
+    for name, (rows, _) in found.items():
+        click.echo(f"{name}: {rows} rows")
+    states: dict[str, int] = {}
+    for row in db.form_field_rows(settings=settings):
+        if not row["repeats"] and not (
+            row["name"] == "stand_id" and row["tab"] != "AIS Polygon"
+        ):
+            states[row["state"]] = states.get(row["state"], 0) + 1
+    click.echo("form: " + ", ".join(f"{n} {s}" for s, n in sorted(states.items())))

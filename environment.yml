@@ -52,6 +52,13 @@ dependencies:
 
   # Topographic analysis (Phase 4 stratification)
   - richdem
+  # WhiteboxTools: wetness index and height above the nearest stream of the
+  # site table of the recovery records.
+  - whitebox
+
+  # MySQL client and server. `csdv recovery database` sends a release through
+  # the client. The server is for a database on the laptop only.
+  - mysql
 
   # Imagery search and access (Microsoft Planetary Computer)
   - pystac-client

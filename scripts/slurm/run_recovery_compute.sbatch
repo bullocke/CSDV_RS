@@ -52,8 +52,14 @@ mkdir -p "$SCRATCH" 2>/dev/null || SCRATCH="$(mktemp -d)"
 export NUMBA_CACHE_DIR="$SCRATCH/numba"
 export GDAL_CACHEMAX=512 MPLBACKEND=Agg
 
+# GEDI shots by quad (CSDV_GEDI_SHOTS, set by recovery.sh when the folder
+# exists): with them the run writes the table patch_shots.
+GEDI=()
+[[ -n "${CSDV_GEDI_SHOTS:-}" ]] && GEDI=(--gedi "$CSDV_GEDI_SHOTS")
+
 activate_csdv
 csdv recovery compute --patches "$LAYER" --block "$BLOCK" --store "$STORE" \
-    --runs "$RUNS" --biomes "$BIOMES" --unit "$UNIT" --run-id "$RUN_ID"
+    --runs "$RUNS" --biomes "$BIOMES" --unit "$UNIT" --run-id "$RUN_ID" \
+    "${GEDI[@]}"
 
 echo "done $(date -Is)"

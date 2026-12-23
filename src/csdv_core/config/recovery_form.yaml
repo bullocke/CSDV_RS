@@ -1,0 +1,1180 @@
+# The disturbance protocol as views over the tables of a recovery release.
+#
+# Read by csdv_core.recovery.database. One entry per field of the protocol
+# that applies to a mapped patch, in the protocol's order. Per field: name
+# (the column of the view), label, units, definition (the protocol's text),
+# sql (the expression over the tables that fills it, or null for an empty
+# column), state and note. A field with two names has a mapping under sql.
+#
+# Aliases in sql: p patches, y patch_years, b patch_years of the after
+# year, r runs, s sites, v review_patches. A value in braces is a setting.
+#
+# States: filled (as the protocol defines it), differs (the records
+# measure something else), revise (the records hold what the mapping
+# gives, and the protocol's definition is the one to change), waits (no
+# value yet, for the reason in note), review (a reviewer enters it),
+# missing (no column).
+#
+# `structure` is the metric set of one image year. A view takes it where
+# its field list says `structure: true`. `ais_only` lists the fields that
+# describe AIS polygons and are in no view.
+#
+# First written by analysis/recovery/6_protocol/make_form_config.py from
+# protocol_v1.yaml. This file is now the home of the form: edit it here.
+version: 1
+protocol_version: 1
+settings:
+  stand_replacing_frac: 0.75
+ais_only:
+- additional_disturbance
+- ais_acres
+- ais_cover_diff
+- ais_cover_within
+- ais_created_by, ais_created_date
+- ais_edited_by, ais_edited_date
+- ais_global_id
+- ais_notes
+- ais_qc, ais_consistency_result
+- ais_regen_cover_base
+- ais_regen_cover_followup
+- ais_tree_cover_base
+- ais_tree_cover_first_post
+- ais_tree_cover_followup
+- ais_tree_cover_pre
+- base_year
+- followup_year
+- post_lag_years
+- state_map_region
+- tree_type
+- uid1
+- uid2
+- uid3
+- within_module
+structure:
+- name: native_res_m
+  label: Native resolution
+  units: m
+  definition: Ground sample distance of the source NAIP image before resampling to 0.6 m.
+  sql: y.native_res_m
+  state: filled
+- name: n_pixels
+  label: Valid pixels
+  units: count
+  definition: Number of valid CHM pixels inside the polygon used to compute the metrics.
+  sql: y.n_pixels
+  state: filled
+- name: stage
+  label: Developmental stage
+  units: ''
+  definition: Oliver-Larson developmental stage with the highest envelope score. Left empty when no stage
+    scores above 0.5.
+  sql: y.stage
+  state: waits
+  note: stage and trajectory rules have no thresholds
+- name: stage_score
+  label: Stage score
+  units: fraction
+  definition: Share of evaluable metrics that fall inside the assigned stage envelope.
+  sql: y.stage_score
+  state: waits
+  note: stage and trajectory rules have no thresholds
+- name: stage_n_metrics
+  label: Metrics evaluated
+  units: count
+  definition: Number of metrics available to score the stage. A score based on few metrics is weaker evidence.
+  sql: y.stage_n_metrics
+  state: waits
+  note: stage and trajectory rules have no thresholds
+- name: crown_fraction
+  label: Crown fraction
+  units: fraction
+  definition: Share of polygon pixels with CHM height of 2 m or more. Used as canopy cover.
+  sql: y.crown_fraction
+  state: filled
+- name: gap_fraction
+  label: Gap fraction
+  units: fraction
+  definition: Share of polygon pixels with CHM height below 2 m. The complement of crown fraction.
+  sql: y.gap_fraction
+  state: filled
+- name: shrub_fraction
+  label: Shrub and low woody fraction
+  units: fraction
+  definition: Share of polygon pixels with CHM height from 0.5 to 2 m.
+  sql: y.shrub_fraction
+  state: filled
+- name: small_tree_fraction
+  label: Small tree fraction
+  units: fraction
+  definition: Share of polygon pixels with CHM height from 2 to 10 m.
+  sql: y.small_tree_fraction
+  state: filled
+- name: mid_canopy_fraction
+  label: Mid-canopy fraction
+  units: fraction
+  definition: Share of polygon pixels with CHM height from 10 to 20 m.
+  sql: y.mid_canopy_fraction
+  state: filled
+- name: tall_canopy_fraction
+  label: Tall canopy fraction
+  units: fraction
+  definition: Share of polygon pixels with CHM height above 20 m.
+  sql: y.tall_canopy_fraction
+  state: filled
+- name: height_mean
+  label: Height mean
+  units: m
+  definition: Mean CHM height of polygon pixels.
+  sql: y.chm_mean
+  state: filled
+  note: read from chm_mean (every pixel), by the decision of 2026-12-17
+- name: height_median
+  label: Height median
+  units: m
+  definition: Median CHM height of polygon pixels.
+  sql: y.chm_median
+  state: filled
+  note: read from chm_median (every pixel), by the decision of 2026-12-17
+- name: height_p90
+  label: Height P90
+  units: m
+  definition: 90th percentile CHM height of polygon pixels. Represents dominant canopy height.
+  sql: y.chm_p90
+  state: filled
+  note: read from chm_p90 (every pixel), by the decision of 2026-12-17
+- name: height_max
+  label: Height maximum
+  units: m
+  definition: Maximum CHM height in the polygon.
+  sql: y.height_max
+  state: filled
+- name: height_sd
+  label: Height standard deviation
+  units: m
+  definition: Standard deviation of CHM height of polygon pixels.
+  sql: y.chm_sd
+  state: filled
+  note: every pixel (chm_sd)
+- name: height_cv
+  label: Height CV
+  units: ''
+  definition: Coefficient of variation of CHM height (standard deviation divided by mean).
+  sql: y.chm_cv
+  state: filled
+  note: every pixel (chm_cv)
+- name: crown_count
+  label: Crown count
+  units: count
+  definition: Number of segmented crowns whose centroid falls inside the polygon.
+  sql: y.crown_count
+  state: filled
+- name: crown_density_ha
+  label: Crown density
+  units: count/ha
+  definition: Crown count divided by polygon area.
+  sql: y.crown_density_ha
+  state: filled
+- name: crown_mean
+  label: Crown diameter mean
+  units: m
+  definition: Mean crown diameter, computed from crown area as the diameter of a circle of equal area.
+  sql: y.crown_mean
+  state: filled
+- name: crown_cv
+  label: Crown diameter CV
+  units: ''
+  definition: Coefficient of variation of crown diameter. Higher values indicate more varied crown sizes.
+  sql: y.crown_cv
+  state: filled
+- name: crown_p90
+  label: Crown diameter P90
+  units: m
+  definition: 90th percentile crown diameter.
+  sql: y.crown_p90
+  state: filled
+- name: crown_height_sd
+  label: Dominant crown height SD
+  units: m
+  definition: Standard deviation of the maximum height of each segmented crown. Corresponds to the FIGSS
+    height-variability criterion for later stages.
+  sql: y.crown_height_sd
+  state: filled
+- name: crown_height_top25_mean
+  label: Tallest-quartile crown height
+  units: m
+  definition: Mean height of the tallest 25 percent of segmented crowns. Corresponds to the FIGSS dominant
+    height criterion.
+  sql: y.crown_height_top25_mean
+  state: filled
+- name: edge_density
+  label: Edge density
+  units: 1/m
+  definition: Length of canopy and gap boundaries per unit polygon area.
+  sql: y.edge_density
+  state: filled
+- name: linearity_index
+  label: Linearity index
+  units: ''
+  definition: Strength of straight-line features in the gap pattern, from a Hough transform. High values
+    suggest roads, corridors, or skid trails.
+  sql: y.linearity_index
+  state: filled
+- name: row_directionality
+  label: Row directionality
+  units: ''
+  definition: Strength of a single dominant orientation in canopy structure. High values suggest planted
+    rows.
+  sql: y.row_directionality
+  state: filled
+- name: gap_persistence
+  label: Gap persistence
+  units: fraction
+  definition: Share of gap pixels on this date that were also gap on the previous NAIP date.
+  sql: y.gap_persist_share
+  state: filled
+- name: veg_fraction
+  label: Green vegetation fraction
+  units: fraction
+  definition: Share of polygon pixels with NAIP NDVI above the vegetation threshold. Pixels below it are
+    bare ground, rock, water, or built surfaces.
+  sql: null
+  state: missing
+  note: needs the NAIP images
+- name: texture_entropy
+  label: Texture entropy
+  units: bits
+  definition: GLCM entropy of the NAIP near-infrared band within the polygon, with outside pixels masked.
+  sql: null
+  state: missing
+  note: needs the NAIP images
+- name: ndvi_mean
+  label: Landsat NDVI mean
+  units: index
+  definition: Mean growing-season NDVI of the polygon for the imagery year.
+  sql: null
+  state: missing
+  note: needs Landsat per patch and year
+- name: ndvi_seasonal_amplitude
+  label: Landsat NDVI seasonal amplitude
+  units: index
+  definition: Difference between peak and minimum NDVI within the imagery year.
+  sql: null
+  state: missing
+  note: needs Landsat per patch and year
+- name: ndvi_trend
+  label: Landsat NDVI trend
+  units: index/year
+  definition: Slope of annual mean NDVI over the five years ending in the imagery year.
+  sql: null
+  state: missing
+  note: needs Landsat per patch and year
+- name: wetness_persistence
+  label: Wetness persistence
+  units: fraction
+  definition: Share of Landsat observations in the year with surface wetness above a threshold. Supports
+    wetland conversion rules.
+  sql: null
+  state: missing
+  note: needs Landsat per patch and year
+tabs:
+- tab: AIS Polygon
+  view: form_ais_polygon
+  from: patches p left join sites s on s.layer = p.layer and s.patch_id = p.patch_id
+  fields:
+  - name: stand_id
+    label: Stand ID
+    units: ''
+    definition: Project-wide polygon identifier built from the DOQQ module code and the three disturbance
+      UIDs. A letter suffix, ordered by descending area, separates impact polygons that share one footprint.
+    sql: p.patch_id
+    state: filled
+  - name: eco_section
+    label: Ecological section
+    units: ''
+    definition: Name of the ecological section containing the mapping module.
+    sql: s.eco_section
+    state: filled
+  - name: state
+    label: State
+    units: ''
+    definition: State containing the mapping module.
+    sql: s.state
+    state: filled
+    note: state at a point inside the patch
+  - name: doqq
+    label: DOQQ module
+    units: ''
+    definition: Name of the DOQQ mapping module.
+    sql: p.unit
+    state: filled
+  - name: dist_type
+    label: Disturbance type
+    units: ''
+    definition: Disturbance agent and, for harvests, the silvicultural system, as interpreted by AIS.
+    sql: p.cause
+    state: revise
+    note: 'the protocol asks for an AIS code. A mapped patch has the cause of the map: harvest, wind,
+      fire, biotic mortality, conversion, other. No harvest type'
+  - name: dist_label
+    label: Disturbance type label
+    units: ''
+    definition: Text label for the disturbance type code.
+    sql: concat(upper(left(p.cause, 1)), replace(substring(p.cause, 2), '_', ' '))
+    state: revise
+    note: label of the cause of the map
+  - name: dist_group
+    label: Disturbance group
+    units: ''
+    definition: Coarse disturbance group taken from the parent code.
+    sql: concat_ws(', ', if(p.share_harvest >= 0.005, concat('harvest ', round(100 * p.share_harvest),
+      '%'), null), if(p.share_wind >= 0.005, concat('wind ', round(100 * p.share_wind), '%'), null), if(p.share_fire
+      >= 0.005, concat('fire ', round(100 * p.share_fire), '%'), null), if(p.share_biotic_mortality >=
+      0.005, concat('biotic mortality ', round(100 * p.share_biotic_mortality), '%'), null), if(p.share_conversion
+      >= 0.005, concat('conversion ', round(100 * p.share_conversion), '%'), null), if(p.share_other >=
+      0.005, concat('other ', round(100 * p.share_other), '%'), null))
+    state: revise
+    note: the protocol asks for the parent of the AIS code. The records hold the share of each cause in
+      the patch
+  - name: last_pre_year
+    label: Last pre-disturbance image year
+    units: year
+    definition: Year of the last image showing the stand before the disturbance.
+    sql: year(p.date_a)
+    state: filled
+  - name: first_post_year
+    label: First post-disturbance image year
+    units: year
+    definition: Year of the first image in which the disturbance is visible. Defines year 0 for years
+      since disturbance.
+    sql: year(p.date_b)
+    state: filled
+  - name: area_ha
+    label: Area
+    units: ha
+    definition: Polygon area computed from the geometry in the delivered projected CRS.
+    sql: p.area_ha
+    state: filled
+  - name: perimeter_m
+    label: Perimeter
+    units: m
+    definition: Polygon perimeter computed from the geometry.
+    sql: p.perimeter_m
+    state: filled
+  - name: n_parts
+    label: Number of parts
+    units: count
+    definition: Number of separate parts in the polygon. An impact polygon with several parts is still
+      one stand.
+    sql: p.outline_parts
+    state: filled
+  - name: shape_index
+    label: Shape index
+    units: ''
+    definition: Perimeter divided by the perimeter of a circle of equal area. Equals 1 for a circle and
+      increases with irregularity.
+    sql: p.shape_index
+    state: filled
+  - name: bbox_fill
+    label: Bounding box fill
+    units: fraction
+    definition: Polygon area divided by bounding box area. Texture and spatial metrics are computed over
+      the bounding box, so low values reduce their reliability.
+    sql: p.bbox_fill
+    state: filled
+  - name: centroid_lat, centroid_lon
+    label: Centroid
+    units: degrees (EPSG:4326)
+    definition: Polygon centroid in geographic coordinates.
+    sql:
+      centroid_lat: p.lat
+      centroid_lon: p.lon
+    state: filled
+  - name: geometry
+    label: Geometry
+    units: ''
+    definition: Polygon or multipolygon geometry as delivered, with invalid geometries repaired on ingest.
+    sql: p.geometry
+    state: filled
+  - name: crs_epsg
+    label: Native CRS
+    units: ''
+    definition: EPSG code of the delivered projected coordinate system.
+    sql: st_srid(p.geometry)
+    state: filled
+- tab: Site Context
+  view: form_site_context
+  from: patches p left join sites s on s.layer = p.layer and s.patch_id = p.patch_id
+  fields:
+  - name: stand_id
+    label: Stand ID
+    units: ''
+    definition: Project-wide polygon identifier built from the DOQQ module code and the three disturbance
+      UIDs. A letter suffix, ordered by descending area, separates impact polygons that share one footprint.
+    sql: p.patch_id
+    state: filled
+  - name: site_type
+    label: Site type
+    units: ''
+    definition: Functional site type from the Version 2 site type classification. Sets the reference envelope
+      for stage and trajectory rules.
+    sql: s.site_type
+    state: waits
+    note: the site type classification is not available
+  - name: site_type_frac
+    label: Site type share
+    units: fraction
+    definition: Share of the polygon area in the assigned (majority) site type. Low values flag mixed
+      settings.
+    sql: s.site_type_frac
+    state: waits
+    note: follows site_type
+  - name: elev_mean_m
+    label: Elevation
+    units: m
+    definition: Mean elevation within the polygon.
+    sql: s.elev_mean_m
+    state: filled
+  - name: slope_mean_deg
+    label: Slope
+    units: degrees
+    definition: Mean slope within the polygon.
+    sql: s.slope_mean_deg
+    state: filled
+  - name: northness_mean
+    label: Northness
+    units: ''
+    definition: Mean cosine of aspect. Positive values face north, negative values face south.
+    sql: s.northness_mean
+    state: filled
+  - name: twi_mean
+    label: Topographic wetness index
+    units: ''
+    definition: Mean topographic wetness index, an estimate of where water accumulates in the terrain.
+    sql: s.twi_mean
+    state: filled
+  - name: rei_mean
+    label: Relative elevation index
+    units: ''
+    definition: Mean relative elevation index, the local topographic position of the polygon.
+    sql: s.rei_mean
+    state: filled
+    note: elevation above the lowest point within 500 m, over the range of elevation there
+  - name: hand_mean_m
+    label: Height above nearest drainage
+    units: m
+    definition: Mean height above the nearest drainage channel.
+    sql: s.hand_mean_m
+    state: filled
+  - name: soil_drainage_class
+    label: Soil drainage class
+    units: ''
+    definition: Area-weighted dominant drainage class of the soil map units in the polygon.
+    sql: s.soil_drainage_class
+    state: filled
+  - name: awc_cm
+    label: Available water capacity
+    units: cm
+    definition: Area-weighted available water capacity of the soil profile.
+    sql: s.awc_cm
+    state: filled
+  - name: parent_material
+    label: Parent material
+    units: ''
+    definition: Dominant parent material of the soil map units in the polygon.
+    sql: s.parent_material
+    state: filled
+  - name: hydric_frac
+    label: Hydric soil share
+    units: fraction
+    definition: Share of the polygon mapped as hydric soil.
+    sql: s.hydric_frac
+    state: filled
+  - name: mat_c
+    label: Mean annual temperature
+    units: °C
+    definition: Mean annual temperature, 1991 to 2020 climate normal.
+    sql: s.mat_c
+    state: filled
+  - name: map_mm
+    label: Mean annual precipitation
+    units: mm
+    definition: Mean annual precipitation, 1991 to 2020 climate normal.
+    sql: s.map_mm
+    state: filled
+  - name: dist_stream_m
+    label: Distance to stream
+    units: m
+    definition: Shortest distance from the polygon edge to a mapped stream or water body. Zero if they
+      intersect.
+    sql: s.dist_stream_m
+    state: filled
+  - name: wetland_frac
+    label: Wetland share
+    units: fraction
+    definition: Share of the polygon mapped as wetland.
+    sql: s.wetland_frac
+    state: filled
+  - name: dist_road_m
+    label: Distance to road
+    units: m
+    definition: Shortest distance from the polygon edge to a mapped road. Zero if they intersect.
+    sql: s.dist_road_m
+    state: filled
+  - name: dist_developed_m
+    label: Distance to developed land
+    units: m
+    definition: Shortest distance from the polygon edge to developed land cover in the pre-disturbance
+      NLCD year.
+    sql: s.dist_developed_m
+    state: filled
+  - name: dist_agriculture_m
+    label: Distance to agriculture
+    units: m
+    definition: Shortest distance from the polygon edge to cropland or pasture in the pre-disturbance
+      NLCD year.
+    sql: s.dist_agriculture_m
+    state: filled
+  - name: nlcd_pre_class
+    label: Pre-disturbance land cover
+    units: ''
+    definition: Majority NLCD class in the polygon for the NLCD year closest to and before the disturbance.
+    sql: s.nlcd_pre_class
+    state: filled
+  - name: forest_frac_500m
+    label: Surrounding forest cover
+    units: fraction
+    definition: Share of forest in a 500 m ring around the polygon on the pre-disturbance date. Describes
+      landscape connectivity and seed source context.
+    sql: s.forest_frac_500m
+    state: differs
+    note: forest of NLCD in the year before the loss, not the forest mask of the mapping run
+  - name: ownership_class
+    label: Ownership class
+    units: ''
+    definition: Majority land ownership or management class.
+    sql: s.ownership_class
+    state: filled
+  - name: prior_dist_count
+    label: Prior disturbance count
+    units: count
+    definition: Number of Landsat-detected disturbances in the polygon from 1985 to the AIS disturbance.
+    sql: s.prior_dist_count
+    state: differs
+    note: Global Forest Change holds one loss per pixel and starts in 2001, so the count is 0 or 1
+  - name: prior_dist_year
+    label: Most recent prior disturbance year
+    units: year
+    definition: Year of the most recent Landsat-detected disturbance before the AIS disturbance.
+    sql: s.prior_dist_year
+    state: filled
+  - name: mtbs_fire_overlap
+    label: Mapped fire overlap
+    units: ''
+    definition: Whether a mapped fire perimeter intersects the polygon, with the most recent fire year.
+    sql: if(s.mtbs_fire_overlap, concat('Yes, ', s.mtbs_fire_year), if(s.mtbs_fire_overlap is null, null,
+      'No'))
+    state: filled
+- tab: Pre-Disturbance
+  view: form_pre_disturbance
+  from: patches p left join patch_years y on y.layer = p.layer and y.patch_id = p.patch_id and y.year
+    = p.pre_year
+  fields:
+  - name: stand_id
+    label: Stand ID
+    units: ''
+    definition: Polygon identifier. See AIS Polygon.
+    sql: p.patch_id
+    state: filled
+  - name: date
+    label: Imagery date
+    units: ''
+    definition: Acquisition date of the NAIP image.
+    sql: y.image_date
+    state: filled
+  - structure: true
+- tab: Post-Disturbance
+  view: form_post_disturbance
+  from: patches p left join patch_years b on b.layer = p.layer and b.patch_id = p.patch_id and b.year
+    = p.post_year left join sites s on s.layer = p.layer and s.patch_id = p.patch_id
+  fields:
+  - name: stand_id
+    label: Stand ID
+    units: ''
+    definition: Polygon identifier. See AIS Polygon.
+    sql: p.patch_id
+    state: filled
+  - name: pre_date
+    label: Pre-disturbance date
+    units: ''
+    definition: NAIP date used as the pre-disturbance reference.
+    sql: p.pre_date
+    state: filled
+    note: image date of the before year
+  - name: post_date
+    label: Post-disturbance date
+    units: ''
+    definition: First NAIP date after the disturbance.
+    sql: p.post_date
+    state: filled
+    note: image date of the after year
+  - name: dist_year_landsat
+    label: Landsat disturbance year
+    units: year
+    definition: Disturbance year refined from the Landsat time series within the AIS bracket.
+    sql: if(p.date_source <> 'naip_interval', year(p.date_best), null)
+    state: filled
+  - name: d_crown_fraction
+    label: Change in crown fraction
+    units: fraction
+    definition: Post minus pre crown fraction. Negative values indicate canopy loss.
+    sql: p.d_crown_fraction
+    state: filled
+  - name: d_gap_fraction
+    label: Change in gap fraction
+    units: fraction
+    definition: Post minus pre gap fraction.
+    sql: p.d_gap_fraction
+    state: filled
+  - name: d_height_p90
+    label: Change in height P90
+    units: m
+    definition: Post minus pre height P90.
+    sql: p.d_chm_p90
+    state: filled
+    note: every pixel (d_chm_p90)
+  - name: d_height_mean
+    label: Change in height mean
+    units: m
+    definition: Post minus pre mean height.
+    sql: p.d_chm_mean
+    state: filled
+    note: read from d_chm_mean (every pixel), by the decision of 2026-12-17
+  - name: d_crown_p90
+    label: Change in crown diameter P90
+    units: m
+    definition: Post minus pre crown diameter P90.
+    sql: p.d_crown_p90
+    state: filled
+  - name: d_crown_count
+    label: Change in crown count
+    units: count
+    definition: Post minus pre crown count.
+    sql: p.d_crown_count
+    state: filled
+  - name: d_edge_density
+    label: Change in edge density
+    units: 1/m
+    definition: Post minus pre edge density.
+    sql: p.d_edge_density
+    state: filled
+  - name: canopy_loss_frac
+    label: Canopy loss fraction
+    units: fraction
+    definition: Share of pre-disturbance canopy pixels that are gap on the post date. The primary severity
+      measure.
+    sql: p.canopy_loss_frac
+    state: filled
+  - name: dist_extent
+    label: Disturbance extent
+    units: ''
+    definition: Whether the disturbance is treated as stand-replacing or partial, based on canopy loss
+      fraction and residual canopy.
+    sql: case when p.canopy_loss_frac is null then null when p.canopy_loss_frac >= {stand_replacing_frac}
+      then 'SR' else 'PT' end
+    state: filled
+    note: stand-replacing (SR) when the share of the former canopy that became new gap (canopy_loss_frac)
+      reaches the cutoff of the form, partial (PT) below it. The cutoff is a setting of the views
+  - name: residual_frac
+    label: Residual canopy fraction
+    units: fraction
+    definition: Share of the polygon that remains canopy (2 m or more) on both dates.
+    sql: p.residual_frac
+    state: filled
+  - name: new_gap_frac
+    label: New gap fraction
+    units: fraction
+    definition: Share of the polygon that changed from canopy to gap between the two dates.
+    sql: p.new_gap_frac
+    state: filled
+  - name: gap_patch_count
+    label: Gap patch count
+    units: count
+    definition: Number of contiguous new gap patches in the polygon.
+    sql: p.gap_patch_count
+    state: filled
+  - name: gap_patch_area_mean
+    label: Gap patch area mean
+    units: m2
+    definition: Mean area of new gap patches.
+    sql: p.gap_patch_area_mean
+    state: filled
+  - name: gap_patch_area_p90
+    label: Gap patch area P90
+    units: m2
+    definition: 90th percentile area of new gap patches.
+    sql: p.gap_patch_area_p90
+    state: filled
+  - name: dist_residual_mean
+    label: Distance to residual canopy, mean
+    units: m
+    definition: Mean distance from new gap pixels to the nearest residual canopy pixel. Describes seed
+      source and shading context for regeneration.
+    sql: p.dist_residual_mean
+    state: filled
+  - name: dist_residual_max
+    label: Distance to residual canopy, maximum
+    units: m
+    definition: Maximum distance from any new gap pixel to the nearest residual canopy pixel.
+    sql: p.dist_residual_max
+    state: filled
+  - name: residual_crown_density_ha
+    label: Residual crown density
+    units: count/ha
+    definition: Segmented crowns in residual canopy per hectare of polygon.
+    sql: b.resid_crown_density_ha
+    state: filled
+  - name: stage_post
+    label: Stage after disturbance
+    units: ''
+    definition: Developmental stage on the post-disturbance date. For partial disturbances this is the
+      whole-stand stage, with component stages in Components.
+    sql: p.stage_post
+    state: waits
+    note: stage and trajectory rules have no thresholds
+  - name: d_ndvi_landsat
+    label: Landsat NDVI change
+    units: index
+    definition: Annual mean NDVI in the year after disturbance minus the mean of the three years before.
+    sql: null
+    state: missing
+    note: needs Landsat per patch and year
+  - name: nlcd_post_class
+    label: Post-disturbance land cover
+    units: ''
+    definition: Majority NLCD class in the first NLCD year after the disturbance.
+    sql: s.nlcd_post_class
+    state: filled
+  - name: repeat_dist_flag
+    label: Salvage or repeat disturbance
+    units: ''
+    definition: Whether another disturbance is visible in the polygon after the first post date, from
+      AIS, the CHM series, or Landsat.
+    sql: p.repeat_code
+    state: filled
+    note: 'from the map: a patch of a later interval on the same ground. Later loss in the heights alone
+      is in Monitoring'
+- tab: Monitoring
+  view: form_monitoring
+  from: patch_years y
+  fields:
+  - name: stand_id
+    label: Stand ID
+    units: ''
+    definition: Polygon identifier. See AIS Polygon.
+    sql: y.patch_id
+    state: filled
+  - name: date
+    label: Imagery date
+    units: ''
+    definition: NAIP acquisition date.
+    sql: y.image_date
+    state: filled
+  - name: year
+    label: Imagery year
+    units: year
+    definition: NAIP acquisition year.
+    sql: y.year
+    state: filled
+  - name: years_since_dist
+    label: Years since disturbance
+    units: years
+    definition: Imagery year minus the AIS first post-disturbance year. Negative on pre-disturbance dates.
+    sql: y.years_since_dist
+    state: filled
+  - name: date_role
+    label: Date role
+    units: ''
+    definition: Role of the date relative to the disturbance.
+    sql: y.date_role
+    state: filled
+    note: the value inside (an image year between the two dates of the interval) is not in the protocol's
+      list
+  - structure: true
+  - name: height_recovery
+    label: Height recovery
+    units: ratio
+    definition: Height P90 on this date divided by height P90 on the pre-disturbance date.
+    sql: y.height_recovery
+    state: filled
+  - name: cover_recovery
+    label: Cover recovery
+    units: ratio
+    definition: Crown fraction on this date divided by pre-disturbance crown fraction. Uses the AIS pre-disturbance
+      cover midpoint where no NAIP predates the disturbance.
+    sql: y.cover_recovery
+    state: filled
+  - name: height_growth_rate
+    label: Height growth rate
+    units: m/year
+    definition: Change in height P90 since the previous NAIP date divided by the years between them.
+    sql: y.height_growth_rate
+    state: filled
+  - name: stage_changed
+    label: Stage change
+    units: ''
+    definition: Whether the developmental stage differs from the previous NAIP date.
+    sql: y.stage_changed
+    state: waits
+    note: stage and trajectory rules have no thresholds
+  - name: years_in_stage
+    label: Years in current stage
+    units: years
+    definition: Years since the stand was first assigned its current stage.
+    sql: y.years_in_stage
+    state: waits
+    note: stage and trajectory rules have no thresholds
+  - name: envelope_departure
+    label: Departure from stage envelope
+    units: count
+    definition: Number of evaluable metrics that fall outside the envelope of the expected stage for this
+      site type and time since disturbance.
+    sql: y.envelope_departure
+    state: waits
+    note: stage and trajectory rules have no thresholds
+  - name: repeat_dist_flag
+    label: Repeat disturbance on this date
+    units: ''
+    definition: Whether new canopy loss since the previous NAIP date exceeds the detection threshold.
+    sql: y.loss_since_prev_frac
+    state: differs
+    note: the share of the canopy of the image year before that was lost by this year. The protocol asks
+      whether it exceeds a threshold, which is not set
+- tab: Classification
+  view: form_classification
+  from: patches p left join review_patches v on v.layer = p.layer and v.patch_id = p.patch_id
+  fields:
+  - name: stand_id
+    label: Stand ID
+    units: ''
+    definition: Polygon identifier. See AIS Polygon.
+    sql: p.patch_id
+    state: filled
+  - name: run_id
+    label: Run ID
+    units: ''
+    definition: Identifier of the classification run. Links to Data and Provenance.
+    sql: p.run_id
+    state: filled
+  - name: stage_sequence
+    label: Stage sequence
+    units: ''
+    definition: Ordered developmental stages on each NAIP date, pre-disturbance date first.
+    sql: p.stage_sequence
+    state: waits
+    note: stage and trajectory rules have no thresholds
+  - name: years_since_dist_last
+    label: Years since disturbance at assessment
+    units: years
+    definition: Years since disturbance on the latest NAIP date used.
+    sql: p.years_since_dist_last
+    state: filled
+  - name: traj_group
+    label: Trajectory group
+    units: ''
+    definition: Trajectory group, or normal development when no departure is detected.
+    sql: p.traj_group
+    state: waits
+    note: stage and trajectory rules have no thresholds
+  - name: traj_class
+    label: Trajectory class
+    units: ''
+    definition: Trajectory class within the group.
+    sql: p.traj_class
+    state: waits
+    note: stage and trajectory rules have no thresholds
+  - name: traj_rule
+    label: Rule matched
+    units: ''
+    definition: Identifier of the trajectory rule that assigned the class, with the metrics that triggered
+      it.
+    sql: p.traj_rule
+    state: waits
+    note: stage and trajectory rules have no thresholds
+  - name: traj_confidence
+    label: Classification confidence
+    units: ''
+    definition: Confidence in the trajectory class given the number of dates, metrics evaluated, and site
+      type certainty.
+    sql: p.traj_confidence
+    state: waits
+    note: stage and trajectory rules have no thresholds
+  - name: ese_missed_10yr
+    label: ESE not reached by 10 years
+    units: ''
+    definition: Whether the stand fails to meet Early Stem Exclusion criteria 10 or more years after disturbance.
+    sql: p.ese_missed_10yr
+    state: waits
+    note: stage and trajectory rules have no thresholds
+  - name: ese_missed_15yr
+    label: ESE not reached by 15 years
+    units: ''
+    definition: Whether the stand fails to meet Early Stem Exclusion criteria 15 or more years after disturbance.
+    sql: p.ese_missed_15yr
+    state: waits
+    note: stage and trajectory rules have no thresholds
+  - name: traj_class_reviewed
+    label: Reviewed class
+    units: ''
+    definition: Trajectory class assigned by an analyst after visual review. Empty if not reviewed.
+    sql: v.traj_class_reviewed
+    state: review
+    note: entered by a reviewer, kept in the table review_patches
+  - name: review_notes
+    label: Review notes
+    units: ''
+    definition: Analyst notes on the evidence for or against the assigned class.
+    sql: v.review_notes
+    state: review
+    note: entered by a reviewer, kept in the table review_patches
+- tab: Data & Provenance
+  view: form_data_provenance
+  from: patch_years y join runs r on r.run_id = y.run_id left join review_patches v on v.layer = y.layer
+    and v.patch_id = y.patch_id
+  fields:
+  - name: stand_id
+    label: Stand ID
+    units: ''
+    definition: Polygon identifier. See AIS Polygon.
+    sql: y.patch_id
+    state: filled
+  - name: site
+    label: Site
+    units: ''
+    definition: Site or module name used in data paths.
+    sql: y.unit
+    state: filled
+  - name: source
+    label: Data source
+    units: ''
+    definition: Input dataset.
+    sql: r.chm_source
+    state: filled
+  - name: product_version
+    label: Product version
+    units: ''
+    definition: Version, collection, or release of the input product, for example Landsat Collection 2
+      Level 2 or NLCD 2021.
+    sql: substring_index(substring_index(r.chm_source, ' ', 1), '-', -1)
+    state: filled
+    note: version of the height archive, from runs.chm_source. The version of the crown code is in runs.naipcrowns_version
+  - name: acq_date
+    label: Acquisition date
+    units: ''
+    definition: Acquisition date of the input. Empty for static layers.
+    sql: y.image_date
+    state: filled
+  - name: file_path
+    label: File path
+    units: ''
+    definition: Path to the input or output file, relative to the project data root.
+    sql: y.chm_item
+    state: filled
+  - name: chm_model_version
+    label: CHM model version
+    units: ''
+    definition: Version and weights of the NAIP-CHM model used for inference.
+    sql: y.chm_model
+    state: filled
+  - name: processed_at
+    label: Processing time
+    units: ''
+    definition: Time the record was computed.
+    sql: r.processed_at
+    state: filled
+  - name: code_commit
+    label: Code version
+    units: ''
+    definition: Git commit of the csdv repository used to compute the record.
+    sql: r.csdv_commit
+    state: filled
+  - name: config_hash
+    label: Configuration hash
+    units: ''
+    definition: Hash of the configuration files (metric, stage, and trajectory settings) used for the
+      run.
+    sql: r.config_hash
+    state: filled
+  - name: protocol_version
+    label: Protocol version
+    units: ''
+    definition: Version of this protocol the record follows.
+    sql: r.protocol_version
+    state: filled
+  - name: unavailable_reasons
+    label: Unavailable metrics
+    units: ''
+    definition: Metrics that could not be computed and the reason for each, for example too few crowns
+      or no pre-disturbance NAIP.
+    sql: y.unavailable_reasons
+    state: filled
+  - name: qc_flag
+    label: QC flag
+    units: ''
+    definition: Result of quality review of the record.
+    sql: v.qc_flag
+    state: review
+    note: entered by a reviewer, kept in the table review_patches
+  - name: qc_reviewer, qc_date
+    label: QC reviewer and date
+    units: ''
+    definition: Analyst who reviewed the record and the review date.
+    sql:
+      qc_reviewer: v.qc_reviewer
+      qc_date: v.qc_date
+    state: review
+    note: entered by a reviewer, kept in the table review_patches
+  - name: figure_dir
+    label: Figure folder
+    units: ''
+    definition: Folder holding figures for this polygon, relative to the results root.
+    sql: v.figure_dir
+    state: review
+    note: entered by a reviewer, kept in the table review_patches
+  - name: viewer_config
+    label: Viewer configuration
+    units: ''
+    definition: Map viewer configuration that displays this polygon and its layers.
+    sql: v.viewer_config
+    state: review
+    note: entered by a reviewer, kept in the table review_patches
+components:
+  tab: Components
+  view: form_components
+  from: patch_years y join patches p on p.layer = y.layer and p.patch_id = y.patch_id where p.comp_basis
+    is not null
+  shared:
+    stand_id: y.patch_id
+    date: y.image_date
+    years_since_dist: y.years_since_dist
+  parts:
+    '1':
+      label: Residual canopy
+      columns:
+        comp_area_m2: p.residual_frac * p.area_ha * 10000
+        comp_frac: p.residual_frac
+        height_median: y.resid_height_median
+        height_p90: y.resid_height_p90
+        height_sd: y.resid_height_sd
+        crown_fraction: y.resid_cover
+        residual_loss_frac: y.resid_loss_frac
+        d_height_median_post: y.resid_d_height_median_post
+    '2':
+      label: New gap
+      columns:
+        comp_area_m2: p.new_gap_frac * p.area_ha * 10000
+        comp_frac: p.new_gap_frac
+        height_median: y.newgap_height_median
+        height_p90: y.newgap_height_p90
+        height_sd: y.newgap_height_sd
+        crown_fraction: y.newgap_cover
+        d_height_median_post: y.newgap_d_height_median_post
+        height_dist_slope: y.newgap_height_dist_slope
+    '3':
+      label: Pre-existing gap
+      columns:
+        comp_area_m2: p.preexisting_gap_frac * p.area_ha * 10000
+        comp_frac: p.preexisting_gap_frac
+        height_median: y.oldgap_height_median
+        height_p90: y.oldgap_height_p90
+        height_sd: y.oldgap_height_sd
+        crown_fraction: y.oldgap_cover
+        d_height_median_post: y.oldgap_d_height_median_post
+  fields:
+  - name: stand_id
+    label: Stand ID
+    units: ''
+    definition: Polygon identifier. See AIS Polygon.
+    sql: y.patch_id
+    state: filled
+  - name: component
+    label: Component
+    units: ''
+    definition: Part of the polygon the row describes.
+    sql: (the code of the part)
+    state: filled
+  - name: date
+    label: Imagery date
+    units: ''
+    definition: NAIP acquisition date.
+    sql: y.image_date
+    state: filled
+  - name: years_since_dist
+    label: Years since disturbance
+    units: years
+    definition: Imagery year minus the AIS first post-disturbance year.
+    sql: y.years_since_dist
+    state: filled
+  - name: comp_area_m2
+    label: Component area
+    units: m2
+    definition: Area of the component.
+    sql: (by component)
+    state: filled
+  - name: comp_frac
+    label: Component share
+    units: fraction
+    definition: Component area divided by polygon area.
+    sql: (by component)
+    state: filled
+  - name: height_median
+    label: Height median
+    units: m
+    definition: Median CHM height within the component.
+    sql: (by component)
+    state: filled
+  - name: height_p90
+    label: Height P90
+    units: m
+    definition: 90th percentile CHM height within the component.
+    sql: (by component)
+    state: filled
+  - name: height_sd
+    label: Height standard deviation
+    units: m
+    definition: Standard deviation of CHM height within the component.
+    sql: (by component)
+    state: filled
+  - name: crown_fraction
+    label: Crown fraction
+    units: fraction
+    definition: Share of component pixels with CHM height of 2 m or more. In new gaps this tracks canopy
+      closure by regeneration.
+    sql: (by component)
+    state: filled
+  - name: d_height_median_post
+    label: Height gain since post date
+    units: m
+    definition: Median height on this date minus median height on the first post-disturbance date.
+    sql: (by component)
+    state: filled
+  - name: height_dist_slope
+    label: Height-distance slope
+    units: m/m
+    definition: Slope of gap height against distance to residual canopy, fitted within 10 m. Negative
+      values indicate slower regrowth away from residual trees.
+    sql: (by component)
+    state: filled
+  - name: residual_loss_frac
+    label: Residual canopy lost
+    units: fraction
+    definition: Share of residual canopy pixels that have become gap since the first post-disturbance
+      date. Records delayed mortality or later removal of residual trees.
+    sql: (by component)
+    state: filled
+  - name: comp_stage
+    label: Component stage
+    units: ''
+    definition: Developmental stage scored on the component alone.
+    sql: null
+    state: waits
+    note: stage and trajectory rules have no thresholds
