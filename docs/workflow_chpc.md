@@ -248,7 +248,7 @@ scripts/chpc/region.sh page blue_ridge --page blue_ridge      # 5. the map page
 | `region.sh block` | a batch file of quads | data transfer, GPU and CPU nodes | [grid processing](guides/grid_processing.md) |
 | `region.sh patches` | finished quads | one CPU job, minutes | [pair model](guides/pair_model.md) |
 | `dating.sh run` | `patches.gpkg` and the quads' `forest.tif` | data transfer nodes, then one CPU job | [dating](guides/dating.md) |
-| `recovery.sh run` | `patches.gpkg`, and `dates.parquet` if there is one | data transfer and CPU nodes | header of `scripts/chpc/recovery.sh` |
+| `recovery.sh run` | `patches.gpkg`, and beside it `dates.parquet` and `sites.parquet` if they exist. GEDI shots from `CSDV_GEDI_SHOTS` | data transfer and CPU nodes | header of `scripts/chpc/recovery.sh` |
 
 Step 3 can be left out or come later. A release that is built before the dates exist keeps the NAIP interval of each patch, and the next release takes the dates without computing the records again. Only the data transfer partition reaches the internet, so steps 1, 3 and 4 each begin with a download array there.
 

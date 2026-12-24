@@ -61,7 +61,7 @@ Three steps follow the maps of a block, each with a wrapper on CHPC and a table 
 |---|---|---|---|
 | Patches | `csdv pair patches` | `region.sh patches` | `blocks/<folder>/patches.gpkg` |
 | Dates | `csdv dating` | `dating.sh run` | `blocks/<folder>/dates.parquet` |
-| Records | `csdv recovery` | `recovery.sh run` | `releases/<name>/{patches,patch_years,runs,dates}.parquet` and a page |
+| Records | `csdv recovery` | `recovery.sh run` | `releases/<name>/{patches,patch_years,runs,sites,patch_shots,dates}.parquet`, a page, and a MySQL database with the protocol form (`csdv recovery database`) |
 
 Dating and recovery share one design. A fetch step per quad runs on a node with internet and keeps only what the patches need. A compute step reads those files, and a closing step joins the quads. A run folder is named by a key of the code and the settings, so results of two versions never mix, and a quad that is done is skipped when the command is given again.
 
@@ -154,7 +154,7 @@ See [metrics.md](metrics.md) for every metric both paths produce.
 | `change/` | Disturbance Index algorithms shared by the research scripts and `disturbance/`: standardization (`di.py`), empirical null, lfdr and spatial probabilities (`di_decide.py`), 0.6 m outline refinement (`refine.py`) |
 | `disturbance/` | `csdv detect-disturbance` pipeline. NAIP-CHM years to cell layers, DI z stacks, decision rule, onset and MMU, objects with 0.6 m outlines, figures and a Markdown and JSON report. Defaults reproduce the best ElkinsvilleNE method. See [disturbance_api.md](disturbance_api.md) |
 | `dating/` | `csdv dating`: the date of each patch inside its NAIP interval. Places and the forest they are compared with (`places.py`), public Sentinel-2 and Landsat scenes reduced to one number per place and date (`scenes.py`), the model that gives a window or declines (`model.py`), and the steps of a block (`run.py`). See [guides/dating.md](guides/dating.md) |
-| `recovery/` | `csdv recovery`: what stood on a patch and what has grown since, for every year of the public NAIP-CHM archive. Height models of the patches' ground (`fetch.py`), crowns (`crowns.py`), metrics per patch and year (`metrics.py`), the tables and their columns (`tables.py`, `schema.py`), runs (`run.py`), releases with the dates of `dating/` (`release.py`, `dates.py`) and the page (`page.py`, `serve.py`) |
+| `recovery/` | `csdv recovery`: what stood on a patch and what has grown since, for every year of the public NAIP-CHM archive. Height models of the patches' ground (`fetch.py`), crowns (`crowns.py`), metrics per patch and year (`metrics.py`), the tables and their columns (`tables.py`, `schema.py`), runs (`run.py`), site layers reduced to a value per patch (`site.py`), releases with the dates of `dating/` (`release.py`, `dates.py`), the page (`page.py`, `serve.py`) and the MySQL side with the form of the disturbance protocol (`database.py`). See [guides/recovery_records.md](guides/recovery_records.md) |
 | `masks/` | forest masks from canopy height and NDVI |
 | `grid/` | the CONUS processing grid. Cells and units (`cells.py`, `units.py`), the Slurm chain of one unit (`submit.py`), a work queue that serves many units from several GPU pools (`queue.py`), blocks of adjoining quads inside one state (`blocks.py`), progress read from disk (`status.py`), the small download set of a run (`export.py`), and a static map page for a block (`blockmap.py`). See [guides/grid_processing.md](guides/grid_processing.md) |
 | `label/` | training labels without a photo interpreter. Candidates from the disturbance runs (`candidates.py`), a sample of windows by strata or by class (`sample.py`, `sample_classes.py`), request images (`render.py`, `requests.py`), calls to two vision models with a ledger and a spending cap (`verdicts.py`, `clients.py`, `ledger.py`), agreement and outlines (`routing.py`, `outlines.py`), label rasters with a reason per pixel (`rules.py`, `labels.py`) and chips for training (`chips.py`). See [guides/disturbance_labels.md](guides/disturbance_labels.md) |
@@ -220,7 +220,7 @@ csdv pair {merge-chips,train,score,predict,map-box,compare,crops,patches}
 csdv audit {draw,build,app,bundle,model-only,score}
 csdv review {sample,extend,app,summary}
 csdv dating {units,fetch,compute,collect,columns}                     # dates of patches
-csdv recovery {units,fetch,compute,collect,release,page,serve,columns} # records of patches
+csdv recovery {units,fetch,compute,collect,release,page,serve,columns,database} # records of patches
 csdv view                         # pair-model maps over NAIP in a browser
 ```
 

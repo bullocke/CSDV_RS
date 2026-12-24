@@ -99,7 +99,7 @@ dating/                              # $CSDV_DATING_DIR, default $CSDV_STORE/dat
 │   └── values_<sensor>_<year>.parquet  days_<sensor>_<year>.parquet
 └── runs/<layer>__<key>/             # parts/, controls/, status/, dates.parquet, dates.json
 recovery/runs/<layer>__<key>/        # $CSDV_RECOVERY_DIR: tables per quad
-csdv_recovery/releases/<name>/       # under $CSDV_PUBLIC_HTML: patches, patch_years, runs and dates
+csdv_recovery/releases/<name>/       # under $CSDV_PUBLIC_HTML: patches, patch_years, runs, sites, patch_shots and dates
 ```
 
 `<layer>` is the block and the model, and it is part of every table. A `patch_id` is unique within a layer only, so tables are joined on `layer` and `patch_id`. Deleting a run folder loses nothing that the values cannot give back in minutes, while deleting the values means reading the scenes again.
