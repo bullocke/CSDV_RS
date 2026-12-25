@@ -203,6 +203,44 @@ pooling:
   background_share: 0.1
   cells_m: [2.4, 4.8, 9.6]
 
+repair:
+  # Outlines redrawn from the photos and heights of both flights (`csdv label
+  # repair`, csdv_core.label.repair). Nothing uses this section unless that
+  # command is run, and it writes a new label run beside the old one.
+  # Tested 2026-12-25 on 144 loss cases.
+  #
+  # Side of a working pixel, in 0.6 m pixels.
+  pool_px: 4
+  # An interval is redrawn when its label holds this much loss (m2).
+  min_seed_m2: 500.0
+  # Probability of loss from which ground is loss: where the label already
+  # says loss, inside the area a vision model drew around the candidate, and
+  # everywhere else.
+  keep_from: 0.3
+  drawn_from: 0.6
+  new_from: 0.8
+  # With less unchanged ground than this in the place (m2) there is nothing
+  # to hold the loss against. All labelled loss stays then, and no ground
+  # becomes background. A block that filled its chip lost most of a correct
+  # label without this.
+  min_calm_m2: 2300.0
+  # Probability up to which ground is background: where the label already says
+  # background, and elsewhere outside the drawn area.
+  calm_old: 0.3
+  calm_new: 0.15
+  # Gaps up to this width between fallen crowns belong to the loss.
+  close_m: 9.6
+  # Smallest loss, and smallest undisturbed chunk that stays out of it (m2).
+  min_loss_m2: 1000.0
+  min_chunk_m2: 1000.0
+  # A new patch farther than this from the labelled loss is another event.
+  reach_m: 15.0
+  # Area of a superpixel (m2), and its share in the evened probability.
+  superpixel_m2: 157.0
+  superpixel_weight: 0.6
+  # Threads of one worker.
+  threads: 1
+
 # Label of each reason: 0 background, 1 loss, 255 ignore. Reasons not listed
 # are ignore. A loader can apply another table to the stored reason raster
 # without new labels.
@@ -218,8 +256,11 @@ policy:
   accepted_severity_disputed: 1
   extension_full: 1
   extension_partial: 1
+  repair_added_full: 1
+  repair_added_partial: 1
   judged_intact: 0
   post_event_open: 0
   stressed_recovered: 0
   nonforest: 0
   stable_forest: 0
+  repair_background: 0

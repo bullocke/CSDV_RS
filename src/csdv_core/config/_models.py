@@ -596,6 +596,32 @@ class LabelPooling(_Base):
         return self
 
 
+class LabelRepair(_Base):
+    """Redrawing of the loss outlines (``csdv label repair``)."""
+
+    pool_px: int = Field(default=4, ge=1)
+    min_seed_m2: float = Field(default=500.0, gt=0)
+    keep_from: float = Field(default=0.3, ge=0, le=1)
+    drawn_from: float = Field(default=0.6, ge=0, le=1)
+    new_from: float = Field(default=0.8, ge=0, le=1)
+    min_calm_m2: float = Field(default=2300.0, ge=0)
+    calm_old: float = Field(default=0.3, ge=0, le=1)
+    calm_new: float = Field(default=0.15, ge=0, le=1)
+    close_m: float = Field(default=9.6, ge=0)
+    min_loss_m2: float = Field(default=1000.0, ge=0)
+    min_chunk_m2: float = Field(default=1000.0, ge=0)
+    reach_m: float = Field(default=15.0, ge=0)
+    superpixel_m2: float = Field(default=157.0, gt=0)
+    superpixel_weight: float = Field(default=0.6, ge=0, le=1)
+    threads: int = Field(default=1, ge=1)
+
+    @model_validator(mode="after")
+    def _ordered(self) -> LabelRepair:
+        if not self.keep_from <= self.drawn_from <= self.new_from:
+            raise ValueError("keep_from <= drawn_from <= new_from is required")
+        return self
+
+
 class LabelConfig(_Base):
     """All thresholds of the labelling pipeline (``csdv label``)."""
 
@@ -606,6 +632,7 @@ class LabelConfig(_Base):
     outlines: LabelOutlines = Field(default_factory=LabelOutlines)
     rules: LabelRules = Field(default_factory=LabelRules)
     pooling: LabelPooling = Field(default_factory=LabelPooling)
+    repair: LabelRepair = Field(default_factory=LabelRepair)
     policy: dict[str, int] = Field(default_factory=dict)
 
     @model_validator(mode="after")

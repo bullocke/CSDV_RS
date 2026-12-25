@@ -49,6 +49,9 @@ class Reason(IntEnum):
     ACCEPTED_SEVERITY_DISPUTED = 12
     EXTENSION_FULL = 13
     EXTENSION_PARTIAL = 14
+    # Loss added when the outline was redrawn (csdv_core.label.repair).
+    REPAIR_ADDED_FULL = 15
+    REPAIR_ADDED_PARTIAL = 16
     # Unlabelled because of an outline.
     BOUNDARY_INSIDE = 20
     BOUNDARY_OUTSIDE = 21
@@ -77,21 +80,32 @@ class Reason(IntEnum):
     POST_EVENT_OPEN = 41
     NONFOREST = 42
     STABLE_FOREST = 43
+    # Set when the outline was redrawn (csdv_core.label.repair).
+    REPAIR_BACKGROUND = 44
+    REPAIR_LOSS_DROPPED = 45
+    REPAIR_BACKGROUND_DROPPED = 46
 
 
 #: Reasons grouped for sheets and summary tables.
 REASON_GROUPS: dict[str, tuple[Reason, ...]] = {
-    "loss_full": (Reason.ACCEPTED_FULL, Reason.EXTENSION_FULL),
+    "loss_full": (
+        Reason.ACCEPTED_FULL,
+        Reason.EXTENSION_FULL,
+        Reason.REPAIR_ADDED_FULL,
+    ),
     "loss_partial": (
         Reason.ACCEPTED_PARTIAL,
         Reason.ACCEPTED_SEVERITY_DISPUTED,
         Reason.EXTENSION_PARTIAL,
+        Reason.REPAIR_ADDED_PARTIAL,
     ),
     "ignore_outline": (
         Reason.BOUNDARY_INSIDE,
         Reason.BOUNDARY_OUTSIDE,
         Reason.EXTENSION_IGNORED,
         Reason.OUTLINE_TRIMMED,
+        Reason.REPAIR_LOSS_DROPPED,
+        Reason.REPAIR_BACKGROUND_DROPPED,
     ),
     "ignore_verdict": (
         Reason.DISAGREE,
@@ -117,6 +131,7 @@ REASON_GROUPS: dict[str, tuple[Reason, ...]] = {
         Reason.JUDGED_INTACT,
         Reason.POST_EVENT_OPEN,
         Reason.STRESSED_RECOVERED,
+        Reason.REPAIR_BACKGROUND,
     ),
     "background_nonforest": (Reason.NONFOREST,),
     "background_forest": (Reason.STABLE_FOREST,),

@@ -272,6 +272,9 @@ Each pixel of each interval gets a reason, and the change label is a lookup of t
 | `stressed_recovered` | Inside a candidate, both models call the later date stressed and the next date forest. Written only with `routing.stressed_recovered: background` | 0 |
 | `nonforest` | Not forest at the earlier date, and no trees to speak of | 0 |
 | `stable_forest` | Forest on both dates, outside every candidate | 0 |
+| `repair_added_full`, `repair_added_partial` | Loss added when the outline was [redrawn](#redrawing-the-outlines) | 1 |
+| `repair_background` | Unlabelled ground that the redrawing found unchanged | 0 |
+| `repair_loss_dropped`, `repair_background_dropped` | Loss or background that the photos did not support in the redrawing | ignore |
 
 A run can change the label of a reason in its `config.yaml`. Round 2 sets `policy: {rejected_flagged: 0}`, so a confident joint rejection of a height candidate is background in the interval that flagged it, while a weak one stays unlabelled. The reason raster still records `rejected_flagged`, and the `candidates` layer of `labels.gpkg` keeps the status, the outcomes and both models' reasons of every candidate, so removing the line and building again (no new call) restores the default. The risk is real loss that both models miss: 1 of 33 rejections in the audit of the scale test, and one of five confident rejections the user read at the stage-1 check of round 2.
 
@@ -284,6 +287,25 @@ The forest rule of the grid runs is canopy height alone, so a roof or a rock fac
 There is one loss class. The models judge severity for the whole outline, so cleared ground inside an envelope is often called partial, and the example run found bare ground labelled partial in a mine bench, a clearcut and a log landing. The reason raster keeps what the models said (`accepted_full` against `accepted_partial`), and the policy table can map stand-replacing loss to 2 again once severity is reliable at cell scale. The `events` layer keeps the severity of each event.
 
 Labels are stored at 0.6 m and pooled to the model's output cells by `csdv_core.label.pooling.pool_change`. A cell is ignore when half of it is ignore. Otherwise it is loss when at least half of its labelled pixels are loss, background when at most 10% are, and ignore in between.
+
+### Redrawing the outlines
+
+A candidate is often smaller than its event, and the area a vision model draws around a diffuse candidate stays unlabelled (`extension_ignored`). On 144 loss cases read blind, the labels covered 62% of the ground that was clearly lost. `csdv label repair` redraws the loss of a finished label run from the photos and the canopy heights of both flights, and writes the result as a new label run. The source is only read. After the repair the labels covered 93% of the same ground. They also took in 18% of the ground the reader called unchanged, against 9% before. The reader misses some diffuse loss, so part of that is real.
+
+Two classifiers give each 2.4 m pixel a probability of loss. One is trained in the window itself, labelled loss against unchanged ground. The other is trained on the labels of about 140 other places and never sees its own unit. Their mean is evened out over superpixels that follow edges in the photos. The label then sets how much evidence is needed: 0.3 where it already says loss, 0.6 inside the area a vision model drew, 0.8 elsewhere. Trees that both flights see at the same height are never added. Dropped loss becomes unlabelled and never background. Added loss takes its cause and severity from the nearest labelled loss.
+
+Three guards keep the label where the photos cannot decide. A window with almost no unchanged ground keeps all its loss (`min_calm_m2`). An interval without heights on one of its dates keeps its label. Ground that holds loss in another interval gets no second loss. The thresholds are in the `repair` section of `label.yaml`.
+
+```bash
+# Where there is internet: heights of every window with loss, from the public archive
+csdv label repair-heights --label-dir $RUN --heights $HEIGHTS --hold hold.txt
+# Anywhere: the new label run, then pictures of 45 intervals before and after
+csdv label repair --label-dir $RUN --out ${RUN}_repair --heights $HEIGHTS \
+    --samples repair_samples.npz --hold hold.txt --workers 16
+csdv label repair-look --label-dir $RUN --repaired ${RUN}_repair --out look
+```
+
+`--hold` names windows to leave as they are, such as reserved places. `repair.csv` in the new run lists loss and background before and after for every interval. One interval takes about 12 seconds on one core. Unchanged files are links to the source run, so both folders must stay on one file system. The new run holds no `labels/` folder, because the event polygons of the source no longer match its rasters. On CHPC, `scripts/chpc/label_repair.sh run` does all steps for the runs behind the current map model and merges them.
 
 ### A variant of the labels in a second run folder
 

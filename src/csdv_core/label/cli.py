@@ -1459,3 +1459,144 @@ def webmap_cmd(
         f"drawn, {result.megabytes:.0f} MB in {out_dir}"
     )
     click.echo(f"Open {out_dir / 'index.html'}, or serve the folder.")
+
+
+def _hold(path: Path | None) -> list[str]:
+    """Window IDs of a hold list, one per line, ``#`` starts a comment."""
+    if path is None:
+        return []
+    lines = (line.split("#")[0].strip() for line in path.read_text().splitlines())
+    return [line for line in lines if line]
+
+
+def _repair_options(func):
+    options = [
+        click.option(
+            "--label-dir",
+            required=True,
+            type=click.Path(exists=True, file_okay=False, path_type=Path),
+            help="Built label run (chips/ with chips.parquet). It is only read.",
+        ),
+        click.option(
+            "--heights",
+            "store",
+            required=True,
+            type=click.Path(file_okay=False, path_type=Path),
+            help="Folder of the canopy heights, one small file per window.",
+        ),
+        click.option(
+            "--hold",
+            default=None,
+            type=click.Path(exists=True, dir_okay=False, path_type=Path),
+            help="File with window IDs to leave as they are, one per line.",
+        ),
+        click.option(
+            "--config",
+            "config_path",
+            default=None,
+            type=click.Path(exists=True, dir_okay=False, path_type=Path),
+            help="YAML with values that replace those of the packaged label.yaml.",
+        ),
+    ]
+    for option in reversed(options):
+        func = option(func)
+    return func
+
+
+@label.command("repair-heights")
+@_repair_options
+@click.option("--threads", default=8, show_default=True, help="Reads at once.")
+def repair_heights_cmd(label_dir, store, hold, config_path, threads) -> None:
+    """Fetch the canopy heights that `csdv label repair` needs.
+
+    Reads the public NAIP-CHM archive, so it needs internet. A window on disk
+    is not read again.
+    """
+    from csdv_core.label.repair_run import fetch_heights, jobs, read_table
+
+    _setup_logging()
+    todo, held = jobs(read_table(label_dir), _config(config_path), _hold(hold))
+    done = fetch_heights(todo, store, threads=threads)
+    click.echo(
+        f"{len(todo)} windows with loss ({held} held): {len(done['read'])} read, "
+        f"{len(done['kept'])} on disk before, {len(done['failed'])} failed."
+    )
+    if done["failed"]:
+        raise click.ClickException("Give the command again for the failed windows.")
+
+
+@label.command("repair")
+@_repair_options
+@click.option(
+    "--samples",
+    required=True,
+    type=click.Path(exists=True, dir_okay=False, path_type=Path),
+    help="Samples of the wide classifier (npz with x, y, place, unit).",
+)
+@click.option(
+    "--out",
+    "out_dir",
+    required=True,
+    type=click.Path(file_okay=False, path_type=Path),
+    help="New label run. The source is not changed.",
+)
+@click.option("--workers", default=1, show_default=True, help="Processes.")
+def repair_cmd(label_dir, store, hold, config_path, samples, out_dir, workers) -> None:
+    """Redraw the loss outlines of a label run, as a new label run.
+
+    Needs the heights of `csdv label repair-heights`. Give it again after a stop
+    and it goes on where it was.
+    """
+    from csdv_core.label.repair_run import repair_run
+
+    _setup_logging()
+    done = repair_run(
+        label_dir,
+        out_dir,
+        store,
+        samples,
+        _config(config_path),
+        hold=_hold(hold),
+        workers=workers,
+    )
+    ha = done.hectares
+    click.echo(
+        f"{done.windows} windows, {done.intervals} intervals: {done.status}. "
+        f"{done.chips_changed} chips changed, {done.chips_linked} as before."
+    )
+    click.echo(
+        f"Loss {ha.get('loss_before_ha', 0)} ha before, "
+        f"{ha.get('loss_after_ha', 0)} ha after. Background "
+        f"{ha.get('background_before_ha', 0)} ha before, "
+        f"{ha.get('background_after_ha', 0)} ha after. See {out_dir}/repair.csv."
+    )
+
+
+@label.command("repair-look")
+@click.option(
+    "--label-dir",
+    required=True,
+    type=click.Path(exists=True, file_okay=False, path_type=Path),
+    help="The label run before the repair.",
+)
+@click.option(
+    "--repaired",
+    required=True,
+    type=click.Path(exists=True, file_okay=False, path_type=Path),
+    help="The label run that `csdv label repair` wrote.",
+)
+@click.option(
+    "--out",
+    "out_dir",
+    required=True,
+    type=click.Path(file_okay=False, path_type=Path),
+    help="Folder of the pictures.",
+)
+@click.option("--n", default=45, show_default=True, help="Intervals to draw.")
+def repair_look_cmd(label_dir, repaired, out_dir, n) -> None:
+    """Draw intervals before and after a repair, to be looked at."""
+    from csdv_core.label.repair_look import write_look
+
+    _setup_logging()
+    done = write_look(label_dir, repaired, out_dir, n=n)
+    click.echo(f"{len(done)} pictures in {out_dir}")
