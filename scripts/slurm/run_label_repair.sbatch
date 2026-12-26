@@ -36,20 +36,23 @@ echo "host=$(hostname) job=${SLURM_JOB_ID:-none} started=$(date -Is)"
 for entry in "$@"; do
     run="${entry%%:*}" name="${entry##*:}"
     echo "== $run"
-    if [[ -f "$LABELS/${run}_repair/chips/chips.parquet" ]]; then
-        echo "repaired already"
-    else
-        # The wide classifier is trained first, on every core.
-        OMP_NUM_THREADS="${SLURM_CPUS_PER_TASK:-16}" csdv label repair \
-            --label-dir "$LABELS/$run" --out "$LABELS/${run}_repair" \
-            --heights "$HOME_DIR/heights/$run" --hold "$HOME_DIR/hold/$name.txt" \
-            --samples "$HOME_DIR/repair_samples.npz" --workers "${SLURM_CPUS_PER_TASK:-16}"
-    fi
+    # The wide classifier is trained first, on every core. A finished run made
+    # from the same inputs is left as it is, one made from others is an error.
+    OMP_NUM_THREADS="${SLURM_CPUS_PER_TASK:-16}" csdv label repair \
+        --label-dir "$LABELS/$run" --out "$LABELS/${run}_repair" \
+        --heights "$HOME_DIR/heights/$run" --hold "$HOME_DIR/hold/$name.txt" \
+        --samples "$HOME_DIR/repair_samples.npz" --workers "${SLURM_CPUS_PER_TASK:-16}"
     csdv label repair-look --label-dir "$LABELS/$run" \
         --repaired "$LABELS/${run}_repair" --out "$HOME_DIR/look/$run"
     cp "$LABELS/${run}_repair"/repair.{csv,json} "$HOME_DIR/look/$run/"
 done
 if [[ -f "$LABELS/$MERGED/chips/chips.parquet" ]]; then
+    for part in "${PARTS[@]}"; do
+        if [[ "$LABELS/${part#*=}/chips/chips.parquet" -nt "$LABELS/$MERGED/chips/chips.parquet" ]]; then
+            echo "ERROR: $MERGED is older than ${part#*=}. Merge into another folder." >&2
+            exit 1
+        fi
+    done
     echo "$MERGED is merged already"
 else
     ARGS=()

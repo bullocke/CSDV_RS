@@ -13,11 +13,16 @@ Two steps, because compute nodes have no internet:
   the source, and the source is never changed. ``repair.csv`` lists what changed
   in every interval.
 
-Windows on the hold list keep their labels as they are.
+Windows on the hold list keep their labels as they are, and nothing of them is
+read: a window is redrawn from the chips it owns and from no others.
+
+The inputs of a run (source labels, samples, hold list, settings, code) are written
+to ``repair_inputs.json``. A run that is given again with other inputs is refused.
 """
 
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
 import os
@@ -39,7 +44,14 @@ from csdv_core.label.rules import IGNORE, Reason, to_change
 
 logger = logging.getLogger(__name__)
 
-__all__ = ["Job", "RepairSummary", "fetch_heights", "jobs", "repair_run"]
+__all__ = [
+    "Job",
+    "RepairSummary",
+    "fetch_heights",
+    "jobs",
+    "repair_run",
+    "run_inputs",
+]
 
 NO_HEIGHT = 65535
 LABEL_PARTS = ("change", "agent", "reason")
@@ -104,6 +116,7 @@ class RepairSummary:
     chips_linked: int
     hectares: dict[str, float]
     settings: dict[str, Any] = field(default_factory=dict)
+    inputs: dict[str, str] = field(default_factory=dict)
 
 
 def read_table(label_dir: Path) -> pd.DataFrame:
@@ -245,18 +258,14 @@ def read_heights(store: Path, job: Job, dates: tuple[str, str]) -> np.ndarray:
 
 
 class _Reader:
-    """Chips of a label run, pasted onto the ground of a window."""
+    """Chips of a label run, by the window that owns them."""
 
     def __init__(self, label_dir: Path, table: pd.DataFrame) -> None:
         self.chips = Path(label_dir) / "chips"
-        self.rows = {r.chip_id: (r.bounds, r.dates) for r in table.itertuples()}
-        self.at = {
-            (r.epsg, round(r.bounds[0], 1), round(r.bounds[1], 1)): r.chip_id
-            for r in table.itertuples()
-        }
+        self.bounds = dict(zip(table.chip_id, table.bounds, strict=True))
 
     def place(self, chip_id: str, job: Job) -> tuple[slice, slice]:
-        w, s, e, n = self.rows[chip_id][0]
+        w, s, e, n = self.bounds[chip_id]
         left, _, _, top = job.bounds
         return (
             slice(round((top - n) / GSD), round((top - s) / GSD)),
@@ -268,26 +277,6 @@ class _Reader:
 
         with rasterio.open(self.chips / f"{chip_id}_{part}.tif") as src:
             return src.read(bands)
-
-    def neighbours(self, job: Job) -> list[str]:
-        """Chips of other windows inside the extent of this one."""
-        w, s, e, n = job.bounds
-        side = self.rows[job.chips[0]][0]
-        step = side[2] - side[0]
-        found = []
-        for i in range(round((e - w) / step)):
-            for j in range(round((n - s) / step)):
-                key = (job.epsg, round(w + i * step, 1), round(s + j * step, 1))
-                name = self.at.get(key)
-                if name is not None and name not in job.chips:
-                    found.append(name)
-        return found
-
-
-def _pair(dates: Iterable[str], pair: tuple[str, str]) -> int | None:
-    dates = list(dates)
-    both = list(zip(dates[:-1], dates[1:], strict=True))
-    return both.index(pair) if pair in both else None
 
 
 def _hectares(mask: np.ndarray) -> float:
@@ -310,26 +299,20 @@ def repair_window(
         for part in LABEL_PARTS:
             old[part][:, r, c] = reader.raster(chip, part)
     new = {p: a.copy() for p, a in old.items()}
-    beside = reader.neighbours(job)
     rows = []
     for k in job.intervals:
         pair = (job.dates[k], job.dates[k + 1])
         photos = np.zeros((2, 4, *job.shape), "uint8")
-        change, reason = old["change"][k].copy(), old["reason"][k].copy()
-        for chip in (*job.chips, *beside):
-            at = _pair(reader.rows[chip][1], pair)
-            if at is None:
-                continue
+        bands = [4 * k + b for b in range(1, 9)]
+        for chip in job.chips:
             r, c = reader.place(chip, job)
-            bands = [4 * at + b for b in range(1, 9)]
             photos[..., r, c] = reader.raster(chip, "naip", bands).reshape(
                 2, 4, r.stop - r.start, c.stop - c.start
             )
-            if chip not in job.chips:
-                change[r, c] = reader.raster(chip, "change", [at + 1])[0]
-                reason[r, c] = reader.raster(chip, "reason", [at + 1])[0]
         heights = read_heights(store, job, pair)
-        scene = R.build_scene(photos, heights, change, reason, cfg.repair)
+        scene = R.build_scene(
+            photos, heights, old["change"][k], old["reason"][k], cfg.repair
+        )
         row = {
             "window_id": job.window_id,
             "unit": job.unit,
@@ -343,12 +326,13 @@ def repair_window(
         if (seen & lost).sum() < MIN_SEEN * lost.sum():
             row["status"] = "no_heights"
         else:
-            if scene.calm.sum() * (cfg.repair.pool_px * GSD) ** 2 < (
-                cfg.repair.min_calm_m2
-            ):
+            if scene.blind(cfg.repair):
                 row["status"] = "redrawn_no_reference"
             loss, calm = R.repair_interval(scene, wide, job.unit, cfg.repair)
-            others = np.delete(new["reason"], k, axis=0)
+            # Loss of any other interval, as labelled and as redrawn so far, so
+            # that ground dropped in one interval does not return in another.
+            both = np.concatenate([old["reason"], new["reason"]])
+            others = np.delete(both, (k, k + count), axis=0)
             new["reason"][k], new["agent"][k] = R.relabel(
                 old["reason"][k],
                 old["agent"][k],
@@ -447,6 +431,48 @@ def load_wide(samples: Path) -> R.WideModel:
         return R.fit_wide(z["x"], z["y"], z["place"], z["unit"])
 
 
+def run_inputs(
+    label_dir: Path, samples: Path, cfg: LabelConfig, hold: Iterable[str]
+) -> dict[str, str]:
+    """SHA-256 of everything that decides the result of a repair.
+
+    The source is known by its ``chips.parquet``, which holds the loss and
+    background of every chip and interval.
+    """
+
+    def digest(*parts: bytes) -> str:
+        return hashlib.sha256(b"\0".join(parts)).hexdigest()
+
+    here = Path(__file__).parent
+    code = [here / name for name in ("repair.py", "repair_run.py", "rules.py")]
+    settings = {"repair": cfg.repair.model_dump(), "policy": cfg.policy}
+    return {
+        "source": digest((Path(label_dir) / "chips" / "chips.parquet").read_bytes()),
+        "samples": digest(Path(samples).read_bytes()),
+        "hold": digest("\n".join(sorted(set(hold))).encode()),
+        "settings": digest(json.dumps(settings, sort_keys=True).encode()),
+        "code": digest(*(path.read_bytes() for path in code)),
+    }
+
+
+def _check_inputs(out_dir: Path, inputs: dict[str, str]) -> None:
+    """Write the inputs of a new run, or compare them with those of an old one."""
+    path = out_dir / "repair_inputs.json"
+    if path.is_file():
+        known = json.loads(path.read_text())
+        other = [name for name, value in inputs.items() if known.get(name) != value]
+        if other:
+            raise FileExistsError(
+                f"{out_dir} was made from another {', '.join(other)}. "
+                "Give the new repair a folder of its own"
+            )
+        return
+    if (out_dir / "repair_windows").exists() or (out_dir / "chips").exists():
+        raise FileExistsError(f"{out_dir} holds labels of unknown inputs")
+    out_dir.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(inputs, indent=1))
+
+
 def repair_run(
     label_dir: Path,
     out_dir: Path,
@@ -459,7 +485,8 @@ def repair_run(
 ) -> RepairSummary:
     """Write a new label run with redrawn loss.
 
-    A stopped run goes on where it was when it is given again.
+    A stopped run goes on where it was when it is given again, and a complete one
+    is left as it is, if the inputs are the same.
 
     Args:
         label_dir: Built label run. It is only read.
@@ -473,7 +500,7 @@ def repair_run(
 
     Raises:
         ValueError: If ``out_dir`` is the source.
-        FileExistsError: If ``out_dir`` holds another finished label run.
+        FileExistsError: If ``out_dir`` holds labels made from other inputs.
         RuntimeError: If windows failed. Their messages are in the log.
     """
     from csdv_core.pairmodel.merge import _link
@@ -481,11 +508,15 @@ def repair_run(
     label_dir, out_dir = Path(label_dir), Path(out_dir)
     if out_dir.resolve() == label_dir.resolve():
         raise ValueError("The repaired labels need a folder of their own")
+    hold = sorted(set(hold))
+    inputs = run_inputs(label_dir, Path(samples), cfg, hold)
+    notes = out_dir / "repair_windows"
+    _check_inputs(out_dir, inputs)
     if (out_dir / "chips" / "chips.parquet").exists():
-        raise FileExistsError(f"{out_dir} holds a finished label run")
+        logger.info("%s is complete, made from the same inputs", out_dir)
+        return RepairSummary(**json.loads((out_dir / "repair.json").read_text()))
     table = read_table(label_dir)
     todo, held = jobs(table, cfg, hold)
-    notes = out_dir / "repair_windows"
     notes.mkdir(parents=True, exist_ok=True)
     (out_dir / "chips").mkdir(exist_ok=True)
     open_jobs = [j for j in todo if not (notes / f"{j.window_id}.json").is_file()]
@@ -542,6 +573,7 @@ def repair_run(
         chips_linked=linked,
         hectares={c: round(float(data[c].sum()), 1) for c in names},
         settings=cfg.repair.model_dump(),
+        inputs=inputs,
     )
     (out_dir / "repair.json").write_text(json.dumps(asdict(summary), indent=1))
     # Written last: a label run with this table is complete.

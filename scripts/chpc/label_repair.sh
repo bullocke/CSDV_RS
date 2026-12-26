@@ -20,7 +20,8 @@
 #              merged_wind_repair (scripts/slurm/run_label_repair.sbatch).
 #         No vision model is called and nothing is trained. The source runs are
 #         only read. Steps that are done are skipped, so the command can be given
-#         again after a stop.
+#         again after a stop. After a change of the code, the samples or the
+#         hold lists it stops with an error: move the *_repair folders away first.
 # status  The jobs, and what is done.
 #
 # Outputs: $CSDV_EXPORT_DIR/label/{scale_test,round2_wind,wind_pilot}_repair,

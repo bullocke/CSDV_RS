@@ -604,7 +604,7 @@ class LabelRepair(_Base):
     keep_from: float = Field(default=0.3, ge=0, le=1)
     drawn_from: float = Field(default=0.6, ge=0, le=1)
     new_from: float = Field(default=0.8, ge=0, le=1)
-    min_calm_m2: float = Field(default=2300.0, ge=0)
+    min_forest_m2: float = Field(default=2300.0, ge=0)
     calm_old: float = Field(default=0.3, ge=0, le=1)
     calm_new: float = Field(default=0.15, ge=0, le=1)
     close_m: float = Field(default=9.6, ge=0)

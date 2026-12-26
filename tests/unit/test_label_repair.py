@@ -88,6 +88,75 @@ def test_filled_chip_keeps_its_loss() -> None:
     assert not calm.any()
 
 
+def _bare_scene(seed: np.ndarray, *, calm: bool) -> r.Scene:
+    """Tall trees on both dates, with or without ground to compare with."""
+    none = np.zeros_like(seed)
+    heights = np.stack([np.full(seed.shape, 15.0), np.full(seed.shape, 3.0)])
+    ground = ~seed if calm else none
+    return r.Scene(np.empty(0), heights, seed, none, ground, none, ~none)
+
+
+def test_small_labelled_loss_is_kept_at_its_size() -> None:
+    """The smallest size is for new patches, 576 m2 is under it."""
+    seed = np.zeros((64, 64), bool)
+    seed[20:30, 20:30] = True
+    unlikely, likely = np.zeros(seed.shape), np.where(seed, 0.5, 0.0)
+    loss, _ = r.redraw(unlikely, _bare_scene(seed, calm=False), CFG)
+    assert (loss == seed).all()
+    loss, _ = r.redraw(likely, _bare_scene(seed, calm=True), CFG)
+    assert (loss & seed).sum() > 0.9 * seed.sum()
+    loss, _ = r.redraw(unlikely, _bare_scene(seed, calm=True), CFG)
+    assert not loss.any()
+    # A new patch of that size beside it is not added.
+    beside = np.zeros_like(seed)
+    beside[20:30, 33:43] = True
+    likely = np.where(seed | beside, 0.9, 0.0)
+    cfg = CFG.model_copy(update={"close_m": 0.0})
+    loss, _ = r.redraw(likely, _bare_scene(seed, calm=True), cfg)
+    assert loss[seed].any() and not loss[beside].any()
+
+
+def test_window_without_reference_drops_no_pixel() -> None:
+    reason = np.full((SIDE, SIDE), Reason.MARGIN, "uint8")
+    reason[80:120, 80:120] = Reason.ACCEPTED_FULL
+    reason[10, 10:40] = Reason.ACCEPTED_FULL  # a sliver under half a pixel
+    seed = np.zeros((64, 64), bool)
+    seed[20:30, 20:30] = True
+    agent = np.full(reason.shape, 2, "uint8")
+    calm = np.zeros_like(seed)
+    for known, kept in ((False, True), (True, False)):
+        scene = _bare_scene(seed, calm=known)
+        new, _ = r.relabel(reason, agent, scene, seed, calm, CFG)
+        assert (new[10, 10:40] == Reason.ACCEPTED_FULL).all() == kept
+
+
+def test_window_without_unchanged_forest_adds_with_care() -> None:
+    """Forest is not loss because the only unchanged ground is a clearing."""
+    seed = np.zeros((64, 64), bool)
+    seed[20:36, 20:36] = True
+    heights = np.full((2, 64, 64), 15.0)
+    heights[1, :, ::2] = 11.0  # not the same height, so not standing trees
+    heights[1, 20:36, 36:60] = 2.0
+    clearing = np.zeros_like(seed)
+    clearing[44:, :] = True
+    heights[:, clearing] = 1.0
+    drawn = np.zeros_like(seed)
+    drawn[4:20, 20:36] = True
+    none = np.zeros_like(seed)
+    scene = r.Scene(np.empty(0), heights, seed, none, clearing, drawn, ~none)
+    likely = np.where(clearing, 0.0, 0.95)
+    assert scene.calm.sum() * 5.76 > CFG.min_forest_m2 and scene.blind(CFG)
+    loss, calm = r.redraw(likely, scene, CFG)
+    assert loss[seed].all() and not calm.any()
+    assert loss[drawn].mean() > 0.9 and loss[22:34, 38:58].all()
+    assert not loss[:, :16].any()
+    # With unchanged forest in the window the classifiers are followed.
+    scene.calm = clearing | (np.arange(64) > 50)
+    assert not scene.blind(CFG)
+    loss, _ = r.redraw(likely, scene, CFG)
+    assert loss[:40, :16].mean() > 0.9
+
+
 def test_standing_trees_are_not_added() -> None:
     scene = r.build_scene(*_place(PART, PART), CFG)
     loss, _ = r.redraw(np.ones((64, 64)), scene, CFG)
@@ -123,6 +192,59 @@ def test_relabel_writes_reasons_and_causes() -> None:
     assert new[100, 10] == Reason.STABLE_FOREST
     assert new[100, 50] == Reason.REPAIR_BACKGROUND_DROPPED
     assert reason[150, 200] == Reason.MARGIN  # the input is left alone
+
+
+def _two_causes(gap: int) -> tuple[np.ndarray, np.ndarray]:
+    """Loss of cause 1 on the left and of cause 2 on the right."""
+    reason = np.full((SIDE, SIDE), Reason.MARGIN, "uint8")
+    agent = np.full((SIDE, SIDE), IGNORE, "uint8")
+    left, right = slice(40, 80), slice(80 + gap, 120 + gap)
+    reason[80:160, left], agent[80:160, left] = Reason.ACCEPTED_FULL, 1
+    reason[80:160, right], agent[80:160, right] = Reason.ACCEPTED_PARTIAL, 2
+    return reason, agent
+
+
+def test_added_loss_between_two_causes_gets_none() -> None:
+    reason, agent = _two_causes(gap=40)
+    scene = _bare_scene(np.zeros((64, 64), bool), calm=True)
+    loss = np.zeros((64, 64), bool)
+    loss[20:40, 10:40] = True  # joins both
+    calm = np.zeros_like(loss)
+    new, who = r.relabel(reason, agent, scene, loss, calm, CFG)
+    between = (slice(80, 160), slice(80, 120))
+    assert (new[between] == Reason.REPAIR_ADDED_PARTIAL).all()
+    assert (who[between] == IGNORE).all()
+    assert (who[80:160, 40:80] == 1).all() and (who[80:160, 120:160] == 2).all()
+    # The same ground joined to one of them takes its cause.
+    loss[:, 25:] = False
+    new, who = r.relabel(reason, agent, scene, loss, calm, CFG)
+    assert (new[80:160, 80:100] == Reason.REPAIR_ADDED_FULL).all()
+    assert (who[80:160, 80:100] == 1).all()
+
+
+def test_contested_ground_is_not_added() -> None:
+    reason = np.full((SIDE, SIDE), Reason.MARGIN, "uint8")
+    reason[80:120, 80:120] = Reason.ACCEPTED_FULL
+    reason[80:120, 120:140] = Reason.DISAGREE
+    reason[80:120, 140:160] = Reason.UNJUDGED
+    agent = np.full(reason.shape, 1, "uint8")
+    loss = np.zeros((64, 64), bool)
+    loss[20:30, 20:40] = True
+    scene = _bare_scene(np.zeros((64, 64), bool), calm=True)
+    new, _ = r.relabel(reason, agent, scene, loss, np.zeros_like(loss), CFG)
+    assert (new[80:120, 120:140] == Reason.DISAGREE).all()
+    assert (new[80:120, 140:160] == Reason.REPAIR_ADDED_FULL).all()
+
+
+def test_wide_model_is_the_same_every_time() -> None:
+    """Above 10,000 samples the classifier draws its own check set."""
+    rng = np.random.default_rng(0)
+    x = rng.normal(size=(15000, 4)).astype("float32")
+    y = (x[:, 0] + rng.normal(size=15000) > 0).astype("int8")
+    unit = np.array([f"u{k}" for k in range(5)]).repeat(3000)
+    a, b = (r.fit_wide(x, y, unit, unit) for _ in range(2))
+    for one, two in zip(a.models, b.models, strict=True):
+        assert (one.predict_proba(x) == two.predict_proba(x)).all()
 
 
 def test_ground_without_heights_stays() -> None:

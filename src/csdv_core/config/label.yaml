@@ -219,11 +219,13 @@ repair:
   keep_from: 0.3
   drawn_from: 0.6
   new_from: 0.8
-  # With less unchanged ground than this in the place (m2) there is nothing
-  # to hold the loss against. All labelled loss stays then, and no ground
-  # becomes background. A block that filled its chip lost most of a correct
-  # label without this.
-  min_calm_m2: 2300.0
+  # With less unchanged forest than this in the window (m2) the classifiers
+  # have no standing trees to hold the loss against, and can take forest
+  # itself for loss. All labelled loss stays then, no ground becomes
+  # background, and loss is added only inside the drawn area or where the
+  # canopy fell by 3 m and by half. On the 32 of 144 cases below this value
+  # the rule covers 95% of the lost ground, the classifiers alone 96%.
+  min_forest_m2: 2300.0
   # Probability up to which ground is background: where the label already says
   # background, and elsewhere outside the drawn area.
   calm_old: 0.3

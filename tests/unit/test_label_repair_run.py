@@ -173,10 +173,105 @@ def test_repair_writes_a_new_run(run: tuple[Path, Path, Path], tmp_path: Path) -
     notes = pd.read_csv(out / "repair.csv")
     assert notes.loss_after_ha[0] > 1.5 * notes.loss_before_ha[0]
     assert (out / "sites.csv").exists()
-    with pytest.raises(FileExistsError):
+    # The same again changes nothing, other inputs are refused.
+    again = rr.repair_run(label, out, store, samples, CFG, hold=["W2"])
+    assert again == done and _bytes(out) == after
+    with pytest.raises(FileExistsError, match="another hold"):
         rr.repair_run(label, out, store, samples, CFG)
     with pytest.raises(ValueError, match="folder of their own"):
         rr.repair_run(label, label, store, samples, CFG)
+
+
+def test_stopped_run_does_not_go_on_with_other_inputs(
+    run: tuple[Path, Path, Path], tmp_path: Path
+) -> None:
+    label, _, samples = run
+    known = rr.run_inputs(label, samples, CFG, ["b", "a"])
+    assert known == rr.run_inputs(label, samples, CFG, ["a", "b", "a"])
+    out = tmp_path / "new"
+    rr._check_inputs(out, known)
+    rr._check_inputs(out, known)
+    other = CFG.model_copy(deep=True)
+    other.repair.new_from = 0.9
+    with pytest.raises(FileExistsError, match="another settings"):
+        rr._check_inputs(out, rr.run_inputs(label, samples, other, ["a", "b"]))
+    # A folder from before the inputs were written is not taken over.
+    (out / "repair_inputs.json").unlink()
+    (out / "repair_windows").mkdir()
+    with pytest.raises(FileExistsError, match="unknown inputs"):
+        rr._check_inputs(out, known)
+
+
+def _corner(label: Path, store: Path) -> pd.DataFrame:
+    """Chips c0, c1 and c3 in window W1, and c2 of W2 in the fourth corner."""
+    path = label / "chips" / "chips.parquet"
+    table = pd.read_parquet(path).set_index("chip_id", drop=False)
+    for chip, (ix, iy) in {"c3": (0, 1), "c2": (1, 1)}.items():
+        w, s = ix * SIDE, iy * SIDE
+        table.loc[chip, "bounds"] = json.dumps([w, s, w + SIDE, s + SIDE])
+    table.loc["c3", "window_id"] = "W1"
+    table.to_parquet(path, index=False)
+    with np.load(store / "W1.npz") as z:
+        cm = np.concatenate([np.full_like(z["cm"], 1800), z["cm"]], axis=1)
+        np.savez(store / "W1.npz", cm=cm, dates=z["dates"])
+    return rr.read_table(label)
+
+
+def test_chips_of_other_windows_are_not_read(
+    run: tuple[Path, Path, Path], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    label, store, _ = run
+    table = _corner(label, store)
+    todo, _ = rr.jobs(table, CFG, hold=["W2"])
+    (job,) = todo
+    assert job.shape == (2 * PX, 2 * PX) and "c2" not in job.chips
+    reader = rr._Reader(label, table)
+    opened, plain, scenes = set(), rr._Reader.raster, []
+
+    def raster(self, chip, part, bands=None):
+        opened.add(chip)
+        return plain(self, chip, part, bands)
+
+    def stop(scene, *_):
+        scenes.append(scene)
+        return scene.seed, scene.old_calm
+
+    monkeypatch.setattr(rr._Reader, "raster", raster)
+    monkeypatch.setattr(r, "repair_interval", stop)
+    rr.repair_window(job, reader, store, None, CFG)
+    assert opened == {"c0", "c1", "c3"}
+    corner = (slice(0, PX // 4), slice(PX // 4, None))
+    assert not scenes[0].valid[corner].any() and not scenes[0].calm[corner].any()
+
+
+def test_ground_dropped_in_one_interval_does_not_return_in_another(
+    run: tuple[Path, Path, Path], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    label, store, _ = run
+    table = rr.read_table(label)
+    job = next(j for j in rr.jobs(table, CFG)[0] if j.window_id == "W2")
+    path = label / "chips" / "c2_reason.tif"
+    with rasterio.open(path) as src:
+        data = src.read()
+    data[0, 90:120, 70:110] = Reason.ACCEPTED_FULL
+    rr._write_like(path, path, data)
+    with np.load(store / "W2.npz") as z:
+        cm = np.concatenate([z["cm"][:1], z["cm"]])
+    np.savez(store / "W2.npz", cm=cm, dates=np.array(DATES))
+    job = rr.Job(**{**job.__dict__, "intervals": (0, 1)})
+    turn = iter([False, True])
+
+    def answer(scene, *_):
+        value = next(turn)
+        return np.full(scene.seed.shape, value), np.zeros(scene.seed.shape, bool)
+
+    monkeypatch.setattr(r, "repair_interval", answer)
+    _, changed = rr.repair_window(job, rr._Reader(label, table), store, None, CFG)
+    first, second = changed["c2"]["reason"]
+    assert (first[95:115, 75:105] == Reason.REPAIR_LOSS_DROPPED).all()
+    held = second[112:118, 75:105]
+    assert not np.isin(held, r.LOSS_REASONS).any()
+    assert (second[10:25, 60:100] == Reason.REPAIR_ADDED_PARTIAL).all()
 
 
 def test_missing_heights_stop_the_run_and_it_goes_on(

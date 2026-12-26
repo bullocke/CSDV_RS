@@ -11,8 +11,10 @@ is trained on the labels of many other places. Their mean is evened out over
 superpixels that follow edges in the photos. The label then decides how much
 evidence is needed: accepted loss stays unless the photos speak against it, the
 area a vision model drew around the candidate needs more, and other ground needs
-the most. Trees that both flights see at the same height are never added.
-Dropped loss becomes unlabelled, never background.
+the most. Trees that both flights see at the same height are added only inside the
+drawn area, where burnt or thinned stands keep their height, or as gaps too small
+to count as an undisturbed chunk. Dropped loss becomes unlabelled, never
+background.
 
 Inputs are arrays on the 0.6 m lattice, outputs are masks and label arrays.
 Reading and writing is in :mod:`csdv_core.label.repair_run`. Thresholds are in
@@ -36,6 +38,7 @@ __all__ = [
     "Scene",
     "WideModel",
     "build_scene",
+    "canopy_fell",
     "evened",
     "fit_wide",
     "near_probability",
@@ -74,7 +77,19 @@ BACKGROUND_REASONS = (
     Reason.STABLE_FOREST,
     Reason.REPAIR_BACKGROUND,
 )
+#: Verdicts that speak against a loss in this interval. Ground they left
+#: unlabelled is not turned into loss. `unjudged` and `verdict_failed` say nothing.
+CONTESTED = (
+    Reason.DISAGREE,
+    Reason.DATE_DISPUTED,
+    Reason.REJECTED_FLAGGED,
+    Reason.REJECTED_WEAK,
+    Reason.FLAGGED_UNCONFIRMED,
+    Reason.LOSS_REPEATED,
+    Reason.CANOPY_STRESSED,
+)
 EIGHT = np.ones((3, 3), bool)
+FOREST_M = 3.0  # mean height from which a working pixel counts as wooded
 MIN_SAMPLES = 60  # of each class, to train the near classifier
 FEW_REFERENCE = 400  # working pixels of reference ground
 
@@ -103,6 +118,11 @@ class Scene:
     calm: np.ndarray
     drawn: np.ndarray
     valid: np.ndarray
+
+    def blind(self, cfg: LabelRepair) -> bool:
+        """Too little unchanged forest to hold the loss against."""
+        forest = self.calm & (self.heights[0] > FOREST_M)
+        return bool(forest.sum() * (cfg.pool_px * GSD) ** 2 < cfg.min_forest_m2)
 
 
 def _pool(a: np.ndarray, n: int) -> np.ndarray:
@@ -182,7 +202,7 @@ def build_scene(
 
     # The reference ground is labelled background with trees on it, and any
     # background where there is too little of that.
-    forest = back & valid & (h[0] > 3)
+    forest = back & valid & (h[0] > FOREST_M)
     ref = forest if forest.sum() > FEW_REFERENCE else back & valid
     if ref.sum() < FEW_REFERENCE:
         ref = away & valid
@@ -215,6 +235,12 @@ def standing_trees(scene: Scene) -> np.ndarray:
     before, after = scene.heights
     same = _same_height(before, before - after)
     return ndi.uniform_filter(same.astype("float32"), 9) > 0.6
+
+
+def canopy_fell(scene: Scene) -> np.ndarray:
+    """Ground whose canopy dropped by 3 m and by half."""
+    before, after = (ndi.uniform_filter(h, 3) for h in scene.heights)
+    return (before >= FOREST_M) & (before - after >= np.maximum(3, 0.5 * before))
 
 
 def superpixels(scene: Scene, cfg: LabelRepair) -> np.ndarray:
@@ -352,7 +378,11 @@ def fit_wide(
     for k in range(groups):
         use = side != k
         model = HistGradientBoostingClassifier(
-            max_iter=150, learning_rate=0.08, max_leaf_nodes=24, min_samples_leaf=200
+            max_iter=150,
+            learning_rate=0.08,
+            max_leaf_nodes=24,
+            min_samples_leaf=200,
+            random_state=0,
         )
         w = weight[use]
         models.append(model.fit(x[use], y[use], sample_weight=w / w.mean()))
@@ -360,7 +390,11 @@ def fit_wide(
 
 
 def _tidy(loss: np.ndarray, scene: Scene, cfg: LabelRepair) -> np.ndarray:
-    """A loss mask as a label would hold it: whole, without specks or slivers."""
+    """A loss mask as a label would hold it: whole, without specks or slivers.
+
+    The smallest size applies to new patches. A patch that holds labelled loss is
+    kept at any size, since it can be the edge of an event that leaves the window.
+    """
     if not loss.any():
         return loss
     step = cfg.pool_px * GSD
@@ -375,6 +409,7 @@ def _tidy(loss: np.ndarray, scene: Scene, cfg: LabelRepair) -> np.ndarray:
     shut |= small[holes]
     parts, n = ndi.label(shut, structure=EIGHT)
     keep = np.bincount(parts.ravel(), minlength=n + 1) * step**2 >= cfg.min_loss_m2
+    keep[np.unique(parts[scene.seed])] = True
     keep[0] = False
     if n:
         reach = ndi.binary_dilation(
@@ -401,11 +436,17 @@ def redraw(
         unlabelled. Loss that is dropped is in neither.
     """
     seed, drawn = scene.seed, scene.drawn
-    blind = scene.calm.sum() * (cfg.pool_px * GSD) ** 2 < cfg.min_calm_m2
+    blind = scene.blind(cfg)
     keep_from = 0.0 if blind else cfg.keep_from
     needed = np.where(seed, keep_from, np.where(drawn, cfg.drawn_from, cfg.new_from))
-    needed = np.where(standing_trees(scene) & ~seed & ~drawn, 2.0, needed)
+    never = standing_trees(scene)
+    if blind:
+        never |= ~canopy_fell(scene)
+    needed = np.where(never & ~seed & ~drawn, 2.0, needed)
     loss = _tidy(p >= needed, scene, cfg)
+    if blind:
+        # The cleanup may not take what the threshold was told to keep.
+        loss |= seed
     free = ~loss & ~seed & scene.valid
     calm = scene.old_calm & (p <= cfg.calm_old)
     if not blind:
@@ -431,6 +472,38 @@ def repair_interval(
     return redraw(p, scene, cfg)
 
 
+def _of_joined(
+    values: np.ndarray, old: np.ndarray, added: np.ndarray, mixed: int
+) -> np.ndarray:
+    """A value for every added pixel, from the labelled loss it is joined to.
+
+    A patch that joins loss of different values gives ``mixed``. A patch that
+    touches no labelled loss takes the value of the nearest.
+
+    Args:
+        values: Value of each labelled pixel.
+        old: Labelled loss that stays.
+        added: Loss to give a value.
+        mixed: Value of a patch that joins several.
+    """
+    parts, n = ndi.label(old | added, structure=EIGHT)
+    index = np.arange(n + 1)
+    low = np.full(n + 1, mixed, dtype=int)
+    held = np.zeros(n + 1, bool)
+    held[np.unique(parts[old])] = True
+    held[0] = False
+    first = ndi.minimum(values, np.where(old, parts, 0), index[held])
+    last = ndi.maximum(values, np.where(old, parts, 0), index[held])
+    low[held] = np.where(first == last, first, mixed)
+    out = low[parts[added]]
+    loose = ~held[parts[added]]
+    if loose.any():
+        _, (rows, cols) = ndi.distance_transform_edt(~old, return_indices=True)
+        at = tuple(i[loose] for i in np.nonzero(added))
+        out[loose] = values[rows[at], cols[at]]
+    return out
+
+
 def relabel(
     reason: np.ndarray,
     agent: np.ndarray,
@@ -443,9 +516,11 @@ def relabel(
 ) -> tuple[np.ndarray, np.ndarray]:
     """Write the redrawn masks into the label of one interval, 0.6 m pixels.
 
-    Added loss takes severity and cause from the nearest labelled loss. Ground
-    without photos or heights, and loss within one working pixel of the new
-    outline, stay as they are.
+    Added loss takes its cause from the labelled loss it is joined to, and none
+    where it joins loss of different causes. It counts as full loss only where all
+    of the loss it joins does. Ground without photos or heights, loss within one
+    working pixel of the new outline, and ground whose verdicts speak against a
+    loss (``CONTESTED``) stay as they are.
 
     Args:
         reason: Reason codes of the label.
@@ -472,8 +547,10 @@ def relabel(
     near = fine(ndi.binary_dilation(loss, EIGHT))
 
     dropped = open_ & old & ~near
+    if scene.blind(cfg):
+        dropped[:] = False
     unsure = open_ & was_calm & ~still & ~new
-    added = open_ & new & ~old
+    added = open_ & new & ~old & ~np.isin(reason, CONTESTED)
     if taken is not None:
         unsure |= added & taken & was_calm
         added &= ~taken
@@ -482,13 +559,13 @@ def relabel(
     judged = np.isin(reason, REASON_GROUPS["ignore_verdict"])
     quiet = open_ & still & ~old & ~was_calm & ~new & ~judged
     if added.any() and old.any():
-        _, (rows, cols) = ndi.distance_transform_edt(~old, return_indices=True)
-        source = reason[rows[added], cols[added]]
-        agent[added] = agent[rows[added], cols[added]]
+        base = old & ~dropped if (old & ~dropped).any() else old
+        full = np.isin(reason, FULL_REASONS)
+        cause = _of_joined(agent, base, added, IGNORE)
+        whole = _of_joined(full.astype("uint8"), base, added, 0)
+        agent[added] = cause
         reason[added] = np.where(
-            np.isin(source, FULL_REASONS),
-            Reason.REPAIR_ADDED_FULL,
-            Reason.REPAIR_ADDED_PARTIAL,
+            whole == 1, Reason.REPAIR_ADDED_FULL, Reason.REPAIR_ADDED_PARTIAL
         )
     reason[dropped] = Reason.REPAIR_LOSS_DROPPED
     agent[dropped] = IGNORE
