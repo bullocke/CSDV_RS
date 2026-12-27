@@ -3,17 +3,22 @@
 # redrawn (csdv label repair, scripts/chpc/label_repair.sh, merged_wind_repair2).
 #
 # The two models they are set beside exist: wind_c_s0_e40 (config/pair/
-# full_length.csv) and wind_c_s1 (config/pair/seeds.csv), both at epoch 40 and
-# both mapped on the twelve quads of config/grid/indiana_check.csv. Two seeds per
-# label set, because one training cannot show a difference between label sets.
+# full_length.csv) and wind_c_s1 (config/pair/seeds.csv), both at epoch 40. Two
+# seeds per label set, because one training cannot show a difference between label
+# sets.
 #
-# The reserved places keep their old outlines in merged_wind_repair2, so all four
-# models are scored on the same labels. Those outlines are too small as well, so
-# the maps side by side say more than the scores.
+# Nothing is mapped on CHPC. The four models are set side by side on the laptop, on
+# windows that none of them trained on (analysis/label_shapes/model_on_places.py).
+# The reserved places keep their old outlines in merged_wind_repair2, so the scores
+# of all four are counted on the same labels. Those outlines are too small as well,
+# so the pictures say more than the scores.
 #
-# Submit with scripts/chpc/full_length.sh --table config/pair/label_repair.csv,
-# pull with scripts/chpc/full_length_pull.sh and the same option. The two runs
-# train from the first epoch, about five hours of GPU each.
+# --max-val-samples 4000 (of about 13,700) saves an hour of GPU per run. It changes
+# no weight: the job keeps the last epoch, and validation only sets the threshold.
+#
+# Submit, about 3.5 hours of GPU each, side by side:
+#   scripts/chpc/submit_pair_defoliation.sh --table config/pair/label_repair.csv \
+#       --no-smoke --time 08:00:00
 run,kind,labels,dates,unit,seed,model,batch,notes,train_args
-wind_c_repair2_s0_e40,score,merged_wind_repair2,2,q4412328,0,,yes,wind_c seed 0 on repaired outlines,--hold-role test --run-draws stable_forest=0.15 --patience 40
-wind_c_repair2_s1_e40,score,merged_wind_repair2,2,q4412328,1,,yes,wind_c seed 1 on repaired outlines,--hold-role test --run-draws stable_forest=0.15 --patience 40
+wind_c_repair2_s0_e40,score,merged_wind_repair2,2,q4412328,0,,yes,wind_c seed 0 on repaired outlines,--hold-role test --run-draws stable_forest=0.15 --patience 40 --max-val-samples 4000
+wind_c_repair2_s1_e40,score,merged_wind_repair2,2,q4412328,1,,yes,wind_c seed 1 on repaired outlines,--hold-role test --run-draws stable_forest=0.15 --patience 40 --max-val-samples 4000
