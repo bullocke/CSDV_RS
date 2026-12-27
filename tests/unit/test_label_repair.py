@@ -157,6 +157,41 @@ def test_window_without_unchanged_forest_adds_with_care() -> None:
     assert loss[:40, :16].mean() > 0.9
 
 
+def test_canopy_that_is_back_is_no_loss() -> None:
+    """14 m, 2 m and 14 m again: the model of the flight between is wrong."""
+    heights = np.full((3, SIDE, SIDE), 14.0)
+    left, right = (slice(60, 200), slice(20, 110)), (slice(60, 200), slice(140, 230))
+    heights[1][left] = heights[1][right] = 2.0
+    heights[2][right] = 4.0  # grew 2 m, as trees do
+    back, whole = r.canopy_back(heights, 2.0, CFG)
+    pooled = [tuple(slice(s.start // 4, s.stop // 4) for s in x) for x in (left, right)]
+    assert back[pooled[0]].mean() > 0.95 and not back[pooled[1]].any()
+    # Half of the fallen canopy is back, but under 1 ha of it fell.
+    assert not whole
+    wide = CFG.model_copy(update={"back_window_m2": 5000.0})
+    assert r.canopy_back(heights, 2.0, wide)[1]
+    # After ten years the same rise can be growth.
+    assert not r.canopy_back(heights, 10.0, CFG)[0].any()
+    # Ground without heights on one flight says nothing.
+    heights[2] = np.nan
+    assert not r.canopy_back(heights, 2.0, CFG)[0].any()
+
+
+def test_ground_whose_canopy_is_back_is_not_added() -> None:
+    seed = np.zeros((64, 64), bool)
+    seed[20:36, 10:26] = True
+    scene = _bare_scene(seed, calm=True)
+    scene.heights[1] = 5.0
+    likely = np.zeros(seed.shape)
+    likely[20:36, 10:50] = 0.95
+    loss, _ = r.redraw(likely, scene, CFG)
+    assert loss[24:32, 30:46].all()
+    scene.back = np.zeros_like(seed)
+    scene.back[:, 20:] = True
+    loss, _ = r.redraw(likely, scene, CFG)
+    assert not loss[:, 26:].any() and loss[24:32, 12:26].all()
+
+
 def test_standing_trees_are_not_added() -> None:
     scene = r.build_scene(*_place(PART, PART), CFG)
     loss, _ = r.redraw(np.ones((64, 64)), scene, CFG)

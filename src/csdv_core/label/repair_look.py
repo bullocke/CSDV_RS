@@ -2,7 +2,8 @@
 
 Inputs: a label run and its repaired version (:mod:`csdv_core.label.repair_run`).
 Outputs: per chosen interval one JPEG with the earlier photo beside the later one,
-the old label outlined in yellow and the new one in cyan, and ``look.csv``.
+the old label outlined in yellow and the new one in cyan and tinted, and
+``look.csv``.
 
 A third of the intervals are those that gained most, a third those that lost the
 largest share of their label, and the rest are drawn at random.
@@ -26,7 +27,7 @@ YELLOW, CYAN = (255, 235, 0), (0, 230, 255)
 
 def choose(rows: pd.DataFrame, n: int, seed: int = 0) -> pd.DataFrame:
     """Intervals to look at, with the column ``why``."""
-    done = rows[rows.status != "no_heights"].copy()
+    done = rows[rows.status.str.startswith("redrawn")].copy()
     done["dropped_share"] = done.dropped_ha / done.loss_before_ha.clip(lower=1e-3)
     most = done.nlargest(n // 3, "added_ha").assign(why="most added")
     rest = done.drop(most.index)
@@ -89,6 +90,8 @@ def write_look(
         sides = []
         for photo in photos:
             picture = _stretch(photo)
+            tint = 0.8 * picture[masks[1]] + 0.2 * np.array(CYAN)
+            picture[masks[1]] = tint.astype("uint8")
             _outline(picture, masks[1], CYAN)
             _outline(picture, masks[0], YELLOW)
             sides.append(picture)

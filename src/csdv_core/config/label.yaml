@@ -226,6 +226,20 @@ repair:
   # canopy fell by 3 m and by half. On the 32 of 144 cases below this value
   # the rule covers 95% of the lost ground, the classifiers alone 96%.
   min_forest_m2: 2300.0
+  # Canopy that fell and stands again at the next flight is no loss: the
+  # height model failed on the flight between, or the trees were bare. It is
+  # back at this share of its old height, after a rise of 3 m more than trees
+  # grow in the time between (m a year).
+  back_height: 0.6
+  back_growth_m: 1.5
+  # Where more than this share of the fallen canopy around is back, no loss is
+  # added. Where more than the second share of all fallen canopy of a window is
+  # back, and at least this much fell (m2), the window keeps its label. On the
+  # 144 cases this leaves lost ground as it was (93%) and takes in 16% of the
+  # unchanged ground, against 17% without.
+  back_share: 0.5
+  back_window_share: 0.4
+  back_window_m2: 10000.0
   # Probability up to which ground is background: where the label already says
   # background, and elsewhere outside the drawn area.
   calm_old: 0.3

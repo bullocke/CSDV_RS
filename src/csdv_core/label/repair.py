@@ -38,6 +38,7 @@ __all__ = [
     "Scene",
     "WideModel",
     "build_scene",
+    "canopy_back",
     "canopy_fell",
     "evened",
     "fit_wide",
@@ -109,6 +110,8 @@ class Scene:
             flights see alike.
         drawn: The area a vision model drew around the candidate.
         valid: Photos and heights exist on both dates.
+        back: Canopy that fell and stands again at the next flight, see
+            :func:`canopy_back`. None without a later flight.
     """
 
     features: np.ndarray
@@ -118,6 +121,7 @@ class Scene:
     calm: np.ndarray
     drawn: np.ndarray
     valid: np.ndarray
+    back: np.ndarray | None = None
 
     def blind(self, cfg: LabelRepair) -> bool:
         """Too little unchanged forest to hold the loss against."""
@@ -237,10 +241,47 @@ def standing_trees(scene: Scene) -> np.ndarray:
     return ndi.uniform_filter(same.astype("float32"), 9) > 0.6
 
 
+def _fell(before: np.ndarray, after: np.ndarray) -> np.ndarray:
+    return (before >= FOREST_M) & (before - after >= np.maximum(3, 0.5 * before))
+
+
 def canopy_fell(scene: Scene) -> np.ndarray:
     """Ground whose canopy dropped by 3 m and by half."""
-    before, after = (ndi.uniform_filter(h, 3) for h in scene.heights)
-    return (before >= FOREST_M) & (before - after >= np.maximum(3, 0.5 * before))
+    return _fell(*(ndi.uniform_filter(h, 3) for h in scene.heights))
+
+
+def canopy_back(
+    heights: np.ndarray, years: float, cfg: LabelRepair
+) -> tuple[np.ndarray, bool]:
+    """Canopy that fell and stands again sooner than trees can grow.
+
+    The public height models fail on some flights and then show a forest at 2 m
+    that is at 14 m two years before and after. Bare or defoliated trees look the
+    same. Neither is a loss.
+
+    Args:
+        heights: ``(3, rows, cols)`` heights (m) in 0.6 m pixels before, after and
+            at the next flight, NaN unknown.
+        years: From the flight after to the next one.
+        cfg: Thresholds.
+
+    Returns:
+        Working pixels where most of the fallen canopy around is back, and whether
+        the same holds for the whole window, so that its heights are of no use.
+    """
+    pooled = np.stack([_pool(h.astype("float32"), cfg.pool_px) for h in heights])
+    known = np.isfinite(pooled).all(axis=0)
+    before, after, later = (
+        ndi.uniform_filter(np.where(known, h, 0), 3) for h in pooled
+    )
+    fell = known & _fell(before, after)
+    back = fell & (later >= cfg.back_height * before)
+    back &= later - after >= 3 + cfg.back_growth_m * years
+    near = ndi.uniform_filter(fell.astype("float32"), 13)
+    share = ndi.uniform_filter(back.astype("float32"), 13) / np.maximum(near, 1e-3)
+    enough = fell.sum() * (cfg.pool_px * GSD) ** 2 >= cfg.back_window_m2
+    whole = enough and back.sum() > cfg.back_window_share * fell.sum()
+    return (share > cfg.back_share) & (near > 0.1), bool(whole)
 
 
 def superpixels(scene: Scene, cfg: LabelRepair) -> np.ndarray:
@@ -443,7 +484,8 @@ def redraw(
     if blind:
         never |= ~canopy_fell(scene)
     needed = np.where(never & ~seed & ~drawn, 2.0, needed)
-    loss = _tidy(p >= needed, scene, cfg)
+    back = np.zeros_like(seed) if scene.back is None else scene.back & ~seed
+    loss = _tidy((p >= needed) & ~back, scene, cfg) & ~back
     if blind:
         # The cleanup may not take what the threshold was told to keep.
         loss |= seed

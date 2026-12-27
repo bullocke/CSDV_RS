@@ -22,12 +22,13 @@ to ``repair_inputs.json``. A run that is given again with other inputs is refuse
 
 from __future__ import annotations
 
+import datetime as dt
 import hashlib
 import json
 import logging
 import os
 import shutil
-from collections.abc import Iterable
+from collections.abc import Iterable, Sequence
 from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor
 from dataclasses import asdict, dataclass, field
 from multiprocessing import get_context
@@ -99,8 +100,8 @@ class Job:
 
     @property
     def needed(self) -> list[str]:
-        """Dates on either side of an interval to redraw."""
-        return sorted({self.dates[k + j] for k in self.intervals for j in (0, 1)})
+        """Dates on either side of an interval to redraw, and the next one."""
+        return sorted({d for k in self.intervals for d in self.dates[k : k + 3]})
 
 
 @dataclass
@@ -177,6 +178,14 @@ def _height_path(store: Path, job: Job) -> Path:
     return Path(store) / f"{job.window_id}.npz"
 
 
+def _has_heights(store: Path, job: Job) -> bool:
+    path = _height_path(store, job)
+    if not path.is_file():
+        return False
+    with np.load(path) as z:
+        return set(job.needed) <= set(z["dates"].tolist())
+
+
 def _fetch_one(job: Job, store: Path) -> dict[str, Any]:
     from rasterio.warp import transform_bounds
 
@@ -185,8 +194,16 @@ def _fetch_one(job: Job, store: Path) -> dict[str, Any]:
     path = _height_path(store, job)
     box = transform_bounds(f"EPSG:{job.epsg}", "EPSG:4326", *job.bounds)
     items = search_chm_items(box)
+    known = {}
+    if path.is_file():
+        with np.load(path) as z:
+            known = dict(zip(z["dates"].tolist(), z["cm"], strict=True))
     layers, share = [], {}
     for date in job.needed:
+        if date in known:
+            layers.append(known[date])
+            share[date] = round(float((known[date] != NO_HEIGHT).mean()), 3)
+            continue
         # The model of the photo's own flight, else of the same year.
         own = [i.href for i in items if i.date == date]
         own = own or [i.href for i in items if i.date[:4] == date[:4]]
@@ -208,7 +225,7 @@ def fetch_heights(
 ) -> dict[str, list[str]]:
     """Read the heights of every window from the public archive.
 
-    A window on disk is not read again, so the step can be given again.
+    Dates on disk are not read again, so the step can be given again.
 
     Returns:
         Window IDs under ``read``, ``kept`` and ``failed``.
@@ -220,7 +237,7 @@ def fetch_heights(
     out: dict[str, list[str]] = {"read": [], "kept": [], "failed": []}
     new = []
     for job in todo:
-        done = _height_path(store, job).is_file()
+        done = _has_heights(store, job)
         out["kept"].append(job.window_id) if done else new.append(job)
 
     def one(job: Job) -> tuple[str, str]:
@@ -242,8 +259,8 @@ def fetch_heights(
     return out
 
 
-def read_heights(store: Path, job: Job, dates: tuple[str, str]) -> np.ndarray:
-    """Heights (m) of a window on two dates, NaN unknown."""
+def read_heights(store: Path, job: Job, dates: Sequence[str]) -> np.ndarray:
+    """Heights (m) of a window on some dates, NaN unknown."""
     with np.load(_height_path(store, job)) as z:
         known = z["dates"].tolist()
         raw = z["cm"][[known.index(d) for d in dates]]
@@ -277,6 +294,11 @@ class _Reader:
 
         with rasterio.open(self.chips / f"{chip_id}_{part}.tif") as src:
             return src.read(bands)
+
+
+def _years(first: str, second: str) -> float:
+    days = dt.date.fromisoformat(second) - dt.date.fromisoformat(first)
+    return days.days / 365.25
 
 
 def _hectares(mask: np.ndarray) -> float:
@@ -321,10 +343,19 @@ def repair_window(
             "end": pair[1],
             "status": "redrawn",
         }
+        failed = False
+        if k + 2 < len(job.dates):
+            third = read_heights(store, job, job.dates[k + 2 : k + 3])
+            years = _years(pair[1], job.dates[k + 2])
+            scene.back, failed = R.canopy_back(
+                np.concatenate([heights, third]), years, cfg.repair
+            )
         lost = np.isin(old["reason"][k], R.LOSS_REASONS)
         seen = scene.valid.repeat(cfg.repair.pool_px, 0).repeat(cfg.repair.pool_px, 1)
         if (seen & lost).sum() < MIN_SEEN * lost.sum():
             row["status"] = "no_heights"
+        elif failed:
+            row["status"] = "canopy_back"
         else:
             if scene.blind(cfg.repair):
                 row["status"] = "redrawn_no_reference"

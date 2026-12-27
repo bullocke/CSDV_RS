@@ -17,18 +17,19 @@
 #              partition (scripts/slurm/run_label_repair_heights.sbatch),
 #           2. the repair of scale_test, round2_wind and wind_pilot, pictures of
 #              45 intervals of each, and the merge with stable_forest into
-#              merged_wind_repair (scripts/slurm/run_label_repair.sbatch).
+#              merged_wind_repair2 (scripts/slurm/run_label_repair.sbatch).
 #         No vision model is called and nothing is trained. The source runs are
 #         only read. Steps that are done are skipped, so the command can be given
 #         again after a stop. After a change of the code, the samples or the
-#         hold lists it stops with an error: move the *_repair folders away first.
+#         hold lists it stops with an error: give the new runs another ending
+#         with CSDV_REPAIR_TAG (default repair2).
 # status  The jobs, and what is done.
 #
-# Outputs: $CSDV_EXPORT_DIR/label/{scale_test,round2_wind,wind_pilot}_repair,
-# label/merged_wind_repair, and label_repair/{heights,look}.
+# Outputs: $CSDV_EXPORT_DIR/label/{scale_test,round2_wind,wind_pilot}_repair2,
+# label/merged_wind_repair2, and label_repair/{heights,look_repair2}.
 #
 # Afterwards, on the laptop, the pictures and tables (about 30 MB):
-#   rsync -avh "$CSDV_CHPC_HOST:$CSDV_CHPC_EXPORTS/label_repair/look" \
+#   rsync -avh "$CSDV_CHPC_HOST:$CSDV_CHPC_EXPORTS/label_repair/look_repair2" \
 #       results/label_shapes/repaired/
 
 set -euo pipefail
@@ -48,13 +49,15 @@ cd "$CSDV_REPO"
 mkdir -p "$CSDV_LOG_DIR"
 LABELS="$CSDV_EXPORT_DIR/label"
 HOME_DIR="$CSDV_EXPORT_DIR/label_repair"
-MERGED="merged_wind_repair"
+# Ending of the new runs. Another one keeps the runs of an earlier repair.
+TAG="${CSDV_REPAIR_TAG:-repair2}"
+MERGED="merged_wind_$TAG"
 # Run folder, and its hold list where that has another name.
 RUNS=(scale_test round2_wind:round2 wind_pilot)
 # The order and the run names of merged_wind, so that a chip in two runs keeps
 # the labels it has there.
-PARTS=(scale_test=scale_test_repair round2=round2_wind_repair
-    stable_forest=stable_forest wind_pilot=wind_pilot_repair)
+PARTS=(scale_test="scale_test_$TAG" round2="round2_wind_$TAG"
+    stable_forest=stable_forest wind_pilot="wind_pilot_$TAG")
 
 if [[ "$STEP" == status ]]; then
     squeue -h -u "$USER" -o "%.12i %.20j %.9T %.10M %R" | grep csdv_lr ||
@@ -63,8 +66,8 @@ if [[ "$STEP" == status ]]; then
         run="${entry%%:*}"
         printf '%-12s heights %5s  windows repaired %5s  %s\n' "$run" \
             "$(find "$HOME_DIR/heights/$run" -name '*.npz' 2>/dev/null | wc -l)" \
-            "$(find "$LABELS/${run}_repair/repair_windows" -name '*.json' 2>/dev/null | wc -l)" \
-            "$([[ -f "$LABELS/${run}_repair/chips/chips.parquet" ]] && echo complete)"
+            "$(find "$LABELS/${run}_$TAG/repair_windows" -name '*.json' 2>/dev/null | wc -l)" \
+            "$([[ -f "$LABELS/${run}_$TAG/chips/chips.parquet" ]] && echo complete)"
     done
     [[ -f "$LABELS/$MERGED/chips/chips.parquet" ]] && echo "$MERGED: complete"
     exit 0
@@ -97,7 +100,7 @@ fi
 read -r -a CPU <<<"$CSDV_SBATCH_CPU"
 FETCH=(sbatch --parsable --output="$CSDV_LOG_DIR/%x-%j.out"
     scripts/slurm/run_label_repair_heights.sbatch "$HOME_DIR" "${RUNS[@]}")
-REPAIR=(scripts/slurm/run_label_repair.sbatch "$HOME_DIR" "$MERGED" "${PARTS[@]}" -- "${RUNS[@]}")
+REPAIR=(scripts/slurm/run_label_repair.sbatch "$HOME_DIR" "$TAG" "$MERGED" "${PARTS[@]}" -- "${RUNS[@]}")
 if ((DRY)); then
     printf 'would submit:'; printf ' %q' "${FETCH[@]}"; echo
     printf 'then:'; printf ' %q' sbatch "${CPU[@]}" "${REPAIR[@]}"; echo

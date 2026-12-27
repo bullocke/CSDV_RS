@@ -274,6 +274,64 @@ def test_ground_dropped_in_one_interval_does_not_return_in_another(
     assert (second[10:25, 60:100] == Reason.REPAIR_ADDED_PARTIAL).all()
 
 
+def test_window_whose_canopy_is_back_keeps_its_label(
+    run: tuple[Path, Path, Path], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    label, store, _ = run
+    table = rr.read_table(label)
+    table["dates"] = [[*d, "2020-07-01"] for d in table.dates]
+    job = next(j for j in rr.jobs(table, CFG)[0] if j.window_id == "W2")
+    assert job.needed == [*DATES[1:], "2020-07-01"]
+    with np.load(store / "W2.npz") as z:
+        shape = z["cm"].shape[1:]
+    cm = np.stack([np.full(shape, h, "uint16") for h in (1400, 200, 1300)])
+    np.savez(store / "W2.npz", cm=cm, dates=np.array(job.needed))
+    cfg = CFG.model_copy(deep=True)
+    cfg.repair.back_window_m2 = 1000.0
+    # The made-up rasters hold two intervals, the third is not read.
+    plain = rr._Reader.raster
+
+    def raster(self, chip, part, bands=None):
+        data = plain(self, chip, part, bands)
+        return data if bands else np.concatenate([data, data[:1]])
+
+    monkeypatch.setattr(rr._Reader, "raster", raster)
+    monkeypatch.setattr(r, "repair_interval", lambda *_: pytest.fail("redrawn"))
+    rows, changed = rr.repair_window(job, rr._Reader(label, table), store, None, cfg)
+    assert rows[0]["status"] == "canopy_back" and not changed
+    assert rows[0]["loss_after_ha"] == rows[0]["loss_before_ha"] > 0
+
+
+def test_only_missing_dates_of_a_window_are_read(
+    run: tuple[Path, Path, Path], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from types import SimpleNamespace
+
+    from csdv_core.download import naip_chm
+
+    label, store, _ = run
+    table = rr.read_table(label)
+    table["dates"] = [[*d, "2020-07-01"] for d in table.dates]
+    job = next(j for j in rr.jobs(table, CFG)[0] if j.window_id == "W2")
+    with np.load(store / "W2.npz") as z:
+        before = z["cm"]
+    asked = []
+    items = [SimpleNamespace(date=d, href=d) for d in (*DATES, "2020-07-01")]
+    monkeypatch.setattr(naip_chm, "search_chm_items", lambda box: items)
+
+    def read(hrefs, epsg, bounds):
+        asked.extend(hrefs)
+        return np.full(job.shape, 700, "uint16"), None
+
+    monkeypatch.setattr(naip_chm, "read_chm_window", read)
+    assert rr.fetch_heights([job], store)["read"] == ["W2"]
+    assert asked == ["2020-07-01"]
+    with np.load(store / "W2.npz") as z:
+        assert z["dates"].tolist() == job.needed
+        assert (z["cm"][:2] == before).all() and (z["cm"][2] == 700).all()
+    assert rr.fetch_heights([job], store)["kept"] == ["W2"]
+
+
 def test_missing_heights_stop_the_run_and_it_goes_on(
     run: tuple[Path, Path, Path], tmp_path: Path
 ) -> None:

@@ -12,10 +12,10 @@
 # Submitted by scripts/chpc/label_repair.sh, after the heights.
 #
 # Usage:
-#   sbatch $CSDV_SBATCH_CPU scripts/slurm/run_label_repair.sbatch HOME_DIR MERGED \
+#   sbatch $CSDV_SBATCH_CPU scripts/slurm/run_label_repair.sbatch HOME_DIR TAG MERGED \
 #       NAME=RUN... -- RUN[:HOLD]...
 #
-# The runs after -- are repaired to RUN_repair. MERGED is then made of NAME=RUN
+# The runs after -- are repaired to RUN_TAG. MERGED is then made of NAME=RUN
 # in the order given, as `csdv pair merge-chips` takes them.
 #
 # It works on the export folder and not on node scratch: unchanged files of a
@@ -23,8 +23,9 @@
 # A job that stopped goes on where it was when it is given again.
 set -euo pipefail
 
-HOME_DIR="${1:?usage: see the header}" MERGED="${2:?usage: see the header}"
-shift 2
+HOME_DIR="${1:?usage: see the header}" TAG="${2:?usage: see the header}"
+MERGED="${3:?usage: see the header}"
+shift 3
 PARTS=()
 while [[ "${1:?-- is missing}" != "--" ]]; do PARTS+=("$1"); shift; done
 shift
@@ -39,12 +40,12 @@ for entry in "$@"; do
     # The wide classifier is trained first, on every core. A finished run made
     # from the same inputs is left as it is, one made from others is an error.
     OMP_NUM_THREADS="${SLURM_CPUS_PER_TASK:-16}" csdv label repair \
-        --label-dir "$LABELS/$run" --out "$LABELS/${run}_repair" \
+        --label-dir "$LABELS/$run" --out "$LABELS/${run}_$TAG" \
         --heights "$HOME_DIR/heights/$run" --hold "$HOME_DIR/hold/$name.txt" \
         --samples "$HOME_DIR/repair_samples.npz" --workers "${SLURM_CPUS_PER_TASK:-16}"
     csdv label repair-look --label-dir "$LABELS/$run" \
-        --repaired "$LABELS/${run}_repair" --out "$HOME_DIR/look/$run"
-    cp "$LABELS/${run}_repair"/repair.{csv,json} "$HOME_DIR/look/$run/"
+        --repaired "$LABELS/${run}_$TAG" --out "$HOME_DIR/look_$TAG/$run"
+    cp "$LABELS/${run}_$TAG"/repair.{csv,json} "$HOME_DIR/look_$TAG/$run/"
 done
 if [[ -f "$LABELS/$MERGED/chips/chips.parquet" ]]; then
     for part in "${PARTS[@]}"; do
