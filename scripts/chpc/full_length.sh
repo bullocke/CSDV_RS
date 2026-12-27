@@ -29,17 +29,21 @@
 #                 a run that has to train from the first epoch. A job that
 #                 hits it left last.pt, and the same command goes on from
 #                 there).
+#   --table FILE  Another run table. config/pair/label_repair.csv trains on the
+#                 repaired outlines (scripts/chpc/label_repair.sh). Give the same
+#                 table to status and to the pull script.
 #
 # Afterwards, on the laptop: scripts/chpc/full_length_pull.sh
 
 set -euo pipefail
 
-STEP=submit DRY=() TIME=08:00:00
+STEP=submit DRY=() TIME=08:00:00 TABLE=config/pair/full_length.csv
 while (($#)); do
     case "$1" in
         status) STEP=status; shift ;;
         --dry-run) DRY=(--dry-run); shift ;;
         --time) TIME="${2:?--time needs HH:MM:SS}"; shift 2 ;;
+        --table) TABLE="${2:?--table needs a file}"; shift 2 ;;
         -h | --help) sed -n '2,/^$/p' "$0" | sed '$d'; exit 0 ;;
         *) echo "Unknown argument: $1" >&2; exit 2 ;;
     esac
@@ -51,7 +55,7 @@ if [[ -z "${CSDV_REPO:-}" ]]; then
     exit 1
 fi
 cd "$CSDV_REPO"
-TABLE="config/pair/full_length.csv"
+[[ -f "$TABLE" ]] || { echo "ERROR: no run table $TABLE" >&2; exit 1; }
 BLOCK=indiana_check
 SUFFIX=_e40
 MODELS="$CSDV_RESULTS_ROOT/pairmodel"
@@ -111,10 +115,10 @@ if [[ "$STEP" == status ]]; then
         grep -c "^pair_.*$SUFFIX\|^csdv_variant_$BLOCK\|^csdv_patches_$BLOCK" || true)"
     echo "Jobs of the test in the queue: $LEFT"
     if ((ALL)); then
-        echo "All done. On the laptop: scripts/chpc/full_length_pull.sh"
+        echo "All done. On the laptop: scripts/chpc/full_length_pull.sh --table $TABLE"
     elif [[ "$LEFT" == 0 ]]; then
         echo "Not all done and nothing in the queue: give scripts/chpc/full_length.sh" \
-            "again, it submits only what is missing."
+            "--table $TABLE again, it submits only what is missing."
     fi
     exit 0
 fi
@@ -181,5 +185,5 @@ fi
 
 echo
 echo "Nothing more to do here until all has ended."
-echo "  scripts/chpc/full_length.sh status    says what has ended"
-echo "Then on the laptop, one login: scripts/chpc/full_length_pull.sh"
+echo "  scripts/chpc/full_length.sh status --table $TABLE    says what has ended"
+echo "Then on the laptop, one login: scripts/chpc/full_length_pull.sh --table $TABLE"

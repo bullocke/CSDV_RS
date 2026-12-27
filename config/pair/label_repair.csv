@@ -1,0 +1,19 @@
+# Do the repaired loss outlines give a better map? The labels, settings and seeds of
+# wind_c, the current Indiana model, with one change: the outlines of loss are
+# redrawn (csdv label repair, scripts/chpc/label_repair.sh, merged_wind_repair2).
+#
+# The two models they are set beside exist: wind_c_s0_e40 (config/pair/
+# full_length.csv) and wind_c_s1 (config/pair/seeds.csv), both at epoch 40 and
+# both mapped on the twelve quads of config/grid/indiana_check.csv. Two seeds per
+# label set, because one training cannot show a difference between label sets.
+#
+# The reserved places keep their old outlines in merged_wind_repair2, so all four
+# models are scored on the same labels. Those outlines are too small as well, so
+# the maps side by side say more than the scores.
+#
+# Submit with scripts/chpc/full_length.sh --table config/pair/label_repair.csv,
+# pull with scripts/chpc/full_length_pull.sh and the same option. The two runs
+# train from the first epoch, about five hours of GPU each.
+run,kind,labels,dates,unit,seed,model,batch,notes,train_args
+wind_c_repair2_s0_e40,score,merged_wind_repair2,2,q4412328,0,,yes,wind_c seed 0 on repaired outlines,--hold-role test --run-draws stable_forest=0.15 --patience 40
+wind_c_repair2_s1_e40,score,merged_wind_repair2,2,q4412328,1,,yes,wind_c seed 1 on repaired outlines,--hold-role test --run-draws stable_forest=0.15 --patience 40

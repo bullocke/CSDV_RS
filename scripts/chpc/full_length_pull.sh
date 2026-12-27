@@ -3,7 +3,7 @@
 # machine, with one login. Run locally, when `scripts/chpc/full_length.sh
 # status` on CHPC says that all is done.
 #
-#   scripts/chpc/full_length_pull.sh [--dry-run] [--logout]
+#   scripts/chpc/full_length_pull.sh [--table FILE] [--dry-run] [--logout]
 #
 # It copies the scores of the runs of config/pair/full_length.csv on the
 # reserved places (a few MB), the maps of the twelve quads of
@@ -16,18 +16,21 @@
 # reserved_norejsf_s0 is the default map of every quad and comes with it.
 # About 0.7 GB in all when nothing is on the laptop yet. A copy that breaks
 # is tried again, and a second run copies only what is missing. --logout
-# closes the connection at the end.
+# closes the connection at the end. --table names the run table that was given to
+# full_length.sh (default config/pair/full_length.csv).
 #
 # Settings (environment): CSDV_CHPC_HOST and CSDV_CHPC_EXPORTS, as for
 # scripts/chpc/region_pull.sh.
 
 set -euo pipefail
 
-DRY=() LOGOUT=0
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+DRY=() LOGOUT=0 TABLE="$HERE/../../config/pair/full_length.csv"
 while (($#)); do
     case "$1" in
         --dry-run) DRY=(--dry-run); shift ;;
         --logout) LOGOUT=1; shift ;;
+        --table) TABLE="${2:?--table needs a file}"; shift 2 ;;
         -h | --help) sed -n '2,/^$/p' "$0" | sed '$d'; exit 0 ;;
         *) echo "Unknown argument: $1" >&2; exit 2 ;;
     esac
@@ -38,8 +41,7 @@ if [[ -n "${CSDV_REPO:-}" && -z "${CSDV_CHPC_HOST:-}" ]]; then
         "scripts/chpc/full_length.sh." >&2
     exit 1
 fi
-HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-TABLE="$HERE/../../config/pair/full_length.csv"
+[[ -f "$TABLE" ]] || { echo "ERROR: no run table $TABLE" >&2; exit 1; }
 BLOCK=indiana_check
 
 ARGS=()
