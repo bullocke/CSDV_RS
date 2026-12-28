@@ -9,8 +9,8 @@
 #       "$CSDV_CHPC_HOST:$CSDV_CHPC_EXPORTS/label_repair/"
 #
 # Usage:
-#   scripts/chpc/label_repair.sh run [--dry-run]
-#   scripts/chpc/label_repair.sh status
+#   scripts/chpc/label_repair.sh run [--reserved] [--dry-run]
+#   scripts/chpc/label_repair.sh status [--reserved]
 #
 # run     Two jobs:
 #           1. canopy heights of every window with loss, on the data transfer
@@ -25,6 +25,12 @@
 #         with CSDV_REPAIR_TAG (default repair2).
 # status  The jobs, and what is done.
 #
+# --reserved  The reserved test places, once the rest is done. The source is then
+#         the repaired runs, and hold/<run>_repair2.txt names every other window, so
+#         no training label can change. Writes {run}_repair2_reserved and
+#         merged_wind_repair2_reserved. The runs it starts from keep the old
+#         outlines of the reserved places.
+#
 # Outputs: $CSDV_EXPORT_DIR/label/{scale_test,round2_wind,wind_pilot}_repair2,
 # label/merged_wind_repair2, and label_repair/{heights,look_repair2}.
 #
@@ -34,15 +40,21 @@
 
 set -euo pipefail
 
-USAGE="usage: $0 run [--dry-run] | status"
+USAGE="usage: $0 run [--reserved] [--dry-run] | status [--reserved]"
 STEP="${1:-}"
 case "$STEP" in
     run | status) shift ;;
     -h | --help) sed -n '2,/^$/p' "$0" | sed '$d'; exit 0 ;;
     *) echo "$USAGE" >&2; exit 2 ;;
 esac
-DRY=0
-[[ "${1:-}" == "--dry-run" ]] && DRY=1
+DRY=0 RESERVED=0
+for word in "$@"; do
+    case "$word" in
+        --dry-run) DRY=1 ;;
+        --reserved) RESERVED=1 ;;
+        *) echo "$USAGE" >&2; exit 2 ;;
+    esac
+done
 : "${CSDV_REPO:?source scripts/chpc/env.sh first}"
 : "${CSDV_SBATCH_CPU:?CSDV_SBATCH_CPU is not set in scripts/chpc/env.sh}"
 cd "$CSDV_REPO"
@@ -58,13 +70,21 @@ RUNS=(scale_test round2_wind:round2 wind_pilot)
 # the labels it has there.
 PARTS=(scale_test="scale_test_$TAG" round2="round2_wind_$TAG"
     stable_forest=stable_forest wind_pilot="wind_pilot_$TAG")
+if ((RESERVED)); then
+    # Every run has a hold list of its own name.
+    RUNS=("scale_test_$TAG" "round2_wind_$TAG" "wind_pilot_$TAG")
+    PARTS=(scale_test="scale_test_${TAG}_reserved" round2="round2_wind_${TAG}_reserved"
+        stable_forest=stable_forest wind_pilot="wind_pilot_${TAG}_reserved")
+    MERGED="${MERGED}_reserved"
+    TAG=reserved
+fi
 
 if [[ "$STEP" == status ]]; then
     squeue -h -u "$USER" -o "%.12i %.20j %.9T %.10M %R" | grep csdv_lr ||
         echo "no repair job in the queue"
     for entry in "${RUNS[@]}"; do
         run="${entry%%:*}"
-        printf '%-12s heights %5s  windows repaired %5s  %s\n' "$run" \
+        printf '%-20s heights %5s  windows repaired %5s  %s\n' "$run" \
             "$(find "$HOME_DIR/heights/$run" -name '*.npz' 2>/dev/null | wc -l)" \
             "$(find "$LABELS/${run}_$TAG/repair_windows" -name '*.json' 2>/dev/null | wc -l)" \
             "$([[ -f "$LABELS/${run}_$TAG/chips/chips.parquet" ]] && echo complete)"
