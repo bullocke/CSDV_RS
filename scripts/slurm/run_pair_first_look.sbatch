@@ -58,7 +58,9 @@
 #                        comparison is then a test only where that model did
 #                        not train on the unit.
 #   CSDV_PAIR_TRAIN_ARGS Further options for `csdv pair train`, for example
-#                        "--dates 3 --seed 1".
+#                        "--dates 3 --seed 1". "{labels}" stands for the
+#                        label run folder, for a file that lies in it:
+#                        "--saved-split {labels}/splits/ID/manifest.json".
 #   CSDV_PAIR_KEEP       "last" (default since 2026-12-15) trains the whole
 #                        schedule and puts the state of the last epoch into
 #                        best.pt, so that the score, the map and every later
@@ -105,6 +107,7 @@ RUN_DIR="$CSDV_RESULTS_ROOT/pairmodel/$RUN_NAME"
 CHECKPOINT="${CSDV_PAIR_CHECKPOINT:-$RUN_DIR/best.pt}"
 EXPORT="$CSDV_EXPORT_DIR/pairmodel/$RUN_NAME"
 read -r -a TRAIN_ARGS <<<"${CSDV_PAIR_TRAIN_ARGS:-}"
+TRAIN_ARGS=(${TRAIN_ARGS[@]+"${TRAIN_ARGS[@]//"{labels}"/$LABEL_DIR}"})
 KEEP="${CSDV_PAIR_KEEP:-last}"
 if [[ "$KEEP" != "last" && "$KEEP" != "best" ]]; then
     echo "ERROR: CSDV_PAIR_KEEP must be last or best, not $KEEP" >&2

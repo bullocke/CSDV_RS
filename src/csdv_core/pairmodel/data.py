@@ -453,6 +453,7 @@ def sample_weights(
     min_loss: float = 0.01,
     run_draws: Mapping[str, float] | None = None,
     exclude_runs: Sequence[str] = (),
+    run_share: Mapping[str, float] | None = None,
 ) -> np.ndarray:
     """Sampling weight of every row of ``index``.
 
@@ -478,12 +479,45 @@ def sample_weights(
             without. The other samples get the weights they have without
             those runs: the control of a model trained with them, on the
             same chip folder, split and band statistics.
+        run_share: Share of all draws for named label runs, with loss and
+            without, for example ``{"collection": 0.05}``. Inside a named run
+            only ``unit_power`` acts. The other samples share the remaining
+            draws in the proportions they have without the named runs.
 
     Raises:
         ValueError: If a named run has no sample without loss, the named
             shares leave nothing for the other samples without loss, or an
-            excluded run is not in the index or leaves no sample.
+            excluded run is not in the index or leaves no sample. Also if a
+            run of ``run_share`` has no sample, is named in another option,
+            or the shares leave nothing for the other samples.
     """
+    if run_share:
+        runs = index["run"] if "run" in index else pd.Series("", index=index.index)
+        absent = sorted(set(run_share) - set(runs))
+        if absent:
+            raise ValueError(f"No sample from the label runs {absent}")
+        twice = sorted(set(run_share) & (set(run_draws or {}) | set(exclude_runs)))
+        if twice:
+            raise ValueError(f"Label runs {twice} are named in two options")
+        total = sum(run_share.values())
+        rest = ~runs.isin(set(run_share)).to_numpy()
+        if min(run_share.values()) < 0 or total >= 1 or not rest.any():
+            raise ValueError("The run shares leave nothing for the other samples")
+        weights = np.zeros(len(index), dtype="float64")
+        weights[rest] = (1.0 - total) * sample_weights(
+            index[rest].reset_index(drop=True),
+            loss_draws=loss_draws,
+            unit_power=unit_power,
+            min_loss=min_loss,
+            run_draws=run_draws,
+            exclude_runs=exclude_runs,
+        )
+        for name, share in run_share.items():
+            rows = (runs == name).to_numpy()
+            counts = index.loc[rows, "unit"].map(index.loc[rows, "unit"].value_counts())
+            raw = counts.to_numpy(dtype="float64") ** (unit_power - 1.0)
+            weights[rows] = share * raw / raw.sum()
+        return weights
     if exclude_runs:
         runs = index["run"] if "run" in index else pd.Series("", index=index.index)
         absent = sorted(set(exclude_runs) - set(runs))

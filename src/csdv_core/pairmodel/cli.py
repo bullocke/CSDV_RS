@@ -75,6 +75,17 @@ def pair() -> None:
     "inside every unit that is not held out, so every agent is on both sides.",
 )
 @click.option(
+    "--save-split",
+    type=click.Path(file_okay=False, path_type=Path),
+    help="Save a merged block split under DIRECTORY/<ID>/manifest.json, even in a dry run. "
+    "Holds out the test role. Name extra reservations with --holdout-units.",
+)
+@click.option(
+    "--saved-split",
+    type=click.Path(exists=True, dir_okay=False, path_type=Path),
+    help="Reuse a training database split manifest. Overrides --split and block selection.",
+)
+@click.option(
     "--block-chips",
     type=int,
     default=8,
@@ -161,6 +172,13 @@ def pair() -> None:
     "chip folder (`csdv pair merge-chips`), e.g. stable_forest=0.15. Repeatable.",
 )
 @click.option(
+    "--run-share",
+    multiple=True,
+    metavar="RUN=SHARE",
+    help="Share of all draws for a label run of a merged chip folder, its samples "
+    "with loss and without, e.g. collection=0.05. Repeatable.",
+)
+@click.option(
     "--exclude-runs",
     multiple=True,
     metavar="RUN",
@@ -195,6 +213,8 @@ def train_cmd(
     fold,
     n_folds,
     split,
+    save_split,
+    saved_split,
     block_chips,
     val_share,
     cache_dir,
@@ -214,6 +234,7 @@ def train_cmd(
     third_drop,
     contrast,
     run_draws,
+    run_share,
     exclude_runs,
     hold_roles,
     patience,
@@ -250,6 +271,8 @@ def train_cmd(
         fold=fold,
         n_folds=n_folds,
         split=split,
+        save_split=save_split,
+        saved_split=saved_split,
         block_chips=block_chips,
         val_share=val_share,
         cache_dir=cache_dir,
@@ -269,6 +292,7 @@ def train_cmd(
         third_drop=third_drop,
         contrast=contrast,
         run_draws=_run_draws(run_draws),
+        run_share=_run_draws(run_share),
         exclude_runs=tuple(r.strip() for r in exclude_runs if r.strip()),
         hold_roles=tuple(r.strip() for r in hold_roles if r.strip()),
         patience=patience,

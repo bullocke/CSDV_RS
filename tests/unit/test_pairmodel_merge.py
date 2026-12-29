@@ -90,6 +90,41 @@ def test_a_share_of_zero_draws_as_if_the_run_were_absent() -> None:
     assert weights[:8] == pytest.approx(alone)
 
 
+def test_run_share_covers_samples_with_loss_and_without() -> None:
+    index = _index()
+    extra = pd.DataFrame(
+        {
+            "unit": ["qd"] * 4 + ["qe"],
+            "loss_share": [0.3] * 4 + [0.0],
+            "run": ["new"] * 5,
+        }
+    )
+    both = pd.concat([index, extra], ignore_index=True)
+    weights = D.sample_weights(
+        both, run_draws={"stable": 0.15}, run_share={"new": 0.05}
+    )
+    assert weights.sum() == pytest.approx(1.0)
+    assert weights[14:].sum() == pytest.approx(0.05)
+    # Four samples of a unit weigh twice as much together as one sample.
+    assert weights[14:18].sum() == pytest.approx(2 * weights[18])
+    # The other samples keep the proportions they have without the new run.
+    plain = D.sample_weights(index, run_draws={"stable": 0.15})
+    assert np.allclose(weights[:14], 0.95 * plain)
+    assert np.array_equal(
+        D.sample_weights(index, run_share={}), D.sample_weights(index)
+    )
+
+
+def test_run_share_rejects_wrong_runs_and_shares() -> None:
+    index = _index()
+    with pytest.raises(ValueError, match="other"):
+        D.sample_weights(index, run_share={"other": 0.1})
+    with pytest.raises(ValueError, match="two options"):
+        D.sample_weights(index, run_draws={"stable": 0.1}, run_share={"stable": 0.1})
+    with pytest.raises(ValueError, match="leave nothing"):
+        D.sample_weights(index, run_share={"scale": 0.5, "stable": 0.5})
+
+
 def test_run_draws_option_accepts_zero_and_rejects_one() -> None:
     from csdv_core.pairmodel.cli import _run_draws
 

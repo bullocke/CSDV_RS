@@ -95,6 +95,8 @@ class TrainConfig:
         loss_draws: Share of training draws that hold loss.
         run_draws: Share of draws for the samples without loss of named label
             runs of a merged chip folder (see ``sample_weights``).
+        run_share: Share of all draws for named label runs, with loss and
+            without (see ``sample_weights``).
         exclude_runs: Label runs of a merged chip folder that are never
             drawn in training. The split, the validation samples and the
             band statistics stay those of the whole folder, so the run is
@@ -106,6 +108,9 @@ class TrainConfig:
         seed: Seed of the split, the statistics and the loaders.
         max_val_samples: Cap on validation samples (for quick tests).
         device: ``cuda``, ``cpu`` or ``auto``.
+        save_split: Optional directory for saving a new block split manifest.
+        saved_split: Optional database manifest. Reuse its chip assignments
+            instead of choosing validation ground from the seed.
     """
 
     chips_dir: Path
@@ -135,6 +140,7 @@ class TrainConfig:
     contrast: float = 1.0
     loss_draws: float = 0.5
     run_draws: dict[str, float] = field(default_factory=dict)
+    run_share: dict[str, float] = field(default_factory=dict)
     exclude_runs: tuple[str, ...] = ()
     agents: bool = True
     agent_weight: float = 0.5
@@ -143,9 +149,14 @@ class TrainConfig:
     seed: int = 0
     max_val_samples: int | None = None
     device: str = "auto"
+    saved_split: Path | None = None
+    save_split: Path | None = None
 
     def to_json(self) -> dict[str, Any]:
         out = dataclasses.asdict(self)
+        for name in ("save_split", "saved_split"):
+            if out[name] is None:
+                del out[name]
         for key, value in out.items():
             if isinstance(value, Path):
                 out[key] = str(value)
@@ -186,6 +197,7 @@ class _Plan:
     sides: Any = None
     agent_cells: Any = None
     held_with: tuple[str, ...] = ()
+    saved_split_id: str | None = None
 
 
 def held_out(cfg: TrainConfig, index: Any) -> tuple[tuple[str, ...], tuple[str, ...]]:
@@ -237,17 +249,57 @@ def _plan_blocks(cfg: TrainConfig, index: Any) -> _Plan:
     return _Plan(index, split, train_index, val_index, sides, cells)
 
 
+def _plan_saved(cfg: TrainConfig, index: pd.DataFrame, path: Path) -> _Plan:
+    from .saved_split import load_saved_split
+
+    if cfg.val_units or cfg.fold is not None:
+        raise ValueError("Leave out validation units and fold with a saved split")
+    saved = load_saved_split(
+        path, cfg.chips_dir, holdout_units=cfg.holdout_units, hold_roles=cfg.hold_roles
+    )
+    side = index.chip_id.map(saved.sides)
+    if not (side.isna() == index.unit.isin(saved.units.test)).all():
+        raise ValueError("Index and saved chip assignments differ")
+    train_index = index[side == "train"].reset_index(drop=True)
+    val_index = index[side == "val"].reset_index(drop=True)
+    if train_index.empty or val_index.empty:
+        raise ValueError("Saved split left training or validation empty")
+    return _Plan(
+        index,
+        saved.units,
+        train_index,
+        val_index,
+        saved.sides,
+        saved_split_id=saved.digest,
+    )
+
+
 def plan(cfg: TrainConfig) -> _Plan:
     """Read the index and split it, without touching the imagery.
 
     Raises:
         ValueError: If the split is unknown or cannot be made.
     """
+    if cfg.save_split is not None:
+        if cfg.saved_split is not None or cfg.split != "blocks":
+            raise ValueError(
+                "Use --save-split with --split blocks and omit --saved-split"
+            )
+        cfg = dataclasses.replace(cfg, hold_roles=(*cfg.hold_roles, "test"))
     index = D.load_index(cfg.chips_dir)
     holdout, added = held_out(cfg, index)
     cfg = dataclasses.replace(cfg, holdout_units=holdout)
-    if cfg.split == "blocks":
+    if cfg.saved_split is not None:
+        planned = _plan_saved(cfg, index, cfg.saved_split)
+    elif cfg.split == "blocks":
         planned = _plan_blocks(cfg, index)
+        if cfg.save_split is not None:
+            from .saved_split import save_block_split
+
+            path = save_block_split(
+                cfg.save_split, cfg.chips_dir, planned.sides, planned.split.test
+            )
+            planned.saved_split_id = path.parent.name
     elif cfg.split == "units":
         split = D.make_split(
             sorted(index["unit"].unique()),
@@ -283,6 +335,8 @@ def split_chips(planned: _Plan) -> dict[str, list[str]] | None:
 def describe(planned: _Plan) -> str:
     """A few lines on the size and balance of a planned run."""
     lines = []
+    if planned.saved_split_id:
+        lines.append(f"Saved split {planned.saved_split_id}")
     for name, units, part in (
         ("train", planned.split.train, planned.train_index),
         ("val", planned.split.val, planned.val_index),
@@ -327,6 +381,7 @@ def describe_draws(planned: _Plan, cfg: TrainConfig) -> str:
         loss_draws=cfg.loss_draws,
         run_draws=cfg.run_draws,
         exclude_runs=cfg.exclude_runs,
+        run_share=cfg.run_share,
     )
     loss = (part["loss_share"] >= 0.01).to_numpy()
     table = pd.DataFrame(
@@ -395,6 +450,20 @@ def _git_commit() -> str:
 
 def _sha1(path: Path) -> str:
     return hashlib.sha1(path.read_bytes()).hexdigest()
+
+
+def _check_saved_resume(
+    state: dict[str, Any], split_id: str | None, chips_dir: Path
+) -> None:
+    """A corrected chip table can reuse a split in a new run only."""
+    if state.get("saved_split_id") != split_id:
+        raise ValueError(
+            "Saved split differs from the checkpoint. Use a new run folder."
+        )
+    if split_id and state.get("chips_sha1") != _sha1(chips_dir / "chips.parquet"):
+        raise ValueError(
+            "Chip table differs from the checkpoint. Use a new run folder."
+        )
 
 
 def _device(name: str) -> Any:
@@ -545,6 +614,7 @@ def train(cfg: TrainConfig, *, resume: bool = True) -> TrainResult:
     if resume and last_path.is_file():
         state = torch.load(last_path, map_location="cpu", weights_only=False)
         logger.info("Resuming after epoch %d from %s", state["epoch"], last_path)
+        _check_saved_resume(state, planned.saved_split_id, Path(cfg.chips_dir))
     if state is not None and int(state.get("n_dates", 2)) != cfg.n_dates:
         raise ValueError(
             f"{last_path} holds a model with {state.get('n_dates', 2)} dates. "
@@ -582,6 +652,7 @@ def train(cfg: TrainConfig, *, resume: bool = True) -> TrainResult:
         loss_draws=cfg.loss_draws,
         run_draws=cfg.run_draws,
         exclude_runs=cfg.exclude_runs,
+        run_share=cfg.run_share,
     )
     draws = describe_draws(planned, cfg)
     if draws:
@@ -674,6 +745,9 @@ def train(cfg: TrainConfig, *, resume: bool = True) -> TrainResult:
         "git_commit": _git_commit(),
         "torch": torch.__version__,
     }
+    if planned.saved_split_id:
+        record["split_mode"] = "saved"
+        record["saved_split_id"] = planned.saved_split_id
     if state is not None and state.get("split_chips") != record["split_chips"]:
         raise ValueError(
             f"The split differs from the one stored in {last_path}. "

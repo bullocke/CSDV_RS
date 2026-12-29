@@ -98,6 +98,8 @@ Half the draws go to samples with loss and half to samples without (`loss_draws`
 
 A share of 0 never draws the run's samples without loss and draws every other sample with the weight it has without that run. It is the control for a run with a share. A model trained on the first run's folder alone is not a fair control, because the blocks split and the band statistics depend on every chip in the folder. With the merged folder and `stable_forest=0`, both runs have the same split, statistics and validation chips, and they differ only in the draws.
 
+`--run-share NAME=SHARE` gives a whole run its share of all draws, its samples with loss and without. It is for a small set of new labels that would otherwise be drawn too rarely to matter: with `collection=0.05`, 5% of draws come from the run `collection`, and the other samples share 95% in the proportions they have without it.
+
 The holdout reruns of West Virginia and the Smokies are such a pair per unit. Their run table, `config/pair/stable_forest.csv`, goes to the batch scripts of the defoliation test, which take any table. A last column `train_args` adds options to `csdv pair train`:
 
 ```bash

@@ -1,0 +1,22 @@
+# Do the newly collected labels stop the model from calling harvest wind? The labels,
+# settings, seeds and splits of wind_c_repair2 (config/pair/label_repair.csv) with one
+# change: 139 more training chips, which get 5% of the draws (--run-share).
+#
+# The saved splits keep every older chip on the side it had in wind_c_repair2, so the
+# two pairs of models differ in the new chips alone. Two seeds, because one training
+# cannot show a difference between label sets.
+#
+# The rescore rows score the two models that exist on the same test labels: the
+# reserved places with redrawn outlines, and the 61 new test chips.
+#
+# merged_wind_collection holds merged_wind_repair2_reserved, the new chips (run
+# "collection") and the splits.
+#
+# Submit, about 3.5 hours of GPU for each training:
+#   scripts/chpc/submit_pair_defoliation.sh --table config/pair/collection.csv \
+#       --no-smoke --time 08:00:00
+run,kind,labels,dates,unit,seed,model,batch,notes,train_args
+wind_c_collection_s0,score,merged_wind_collection,2,q4412328,0,,yes,wind_c_repair2 seed 0 with the collected labels,--hold-role test --run-draws stable_forest=0.15 --run-share collection=0.05 --saved-split {labels}/splits/f9ff6421881bcfe0dedb570e6269d9257d9a8bd62ea72c84a69432300560be88/manifest.json --patience 40 --max-val-samples 4000
+wind_c_collection_s1,score,merged_wind_collection,2,q4412328,1,,yes,wind_c_repair2 seed 1 with the collected labels,--hold-role test --run-draws stable_forest=0.15 --run-share collection=0.05 --saved-split {labels}/splits/d312975acf18c9e0c84d96e7715e6bb5d0cd87bbef58be49e66075051bcb51dc/manifest.json --patience 40 --max-val-samples 4000
+wind_c_repair2_s0_on_collection,rescore,merged_wind_collection,2,q4412328,0,wind_c_repair2_s0_e40,yes,The model without them on the same test labels,
+wind_c_repair2_s1_on_collection,rescore,merged_wind_collection,2,q4412328,1,wind_c_repair2_s1_e40,yes,The model without them on the same test labels,

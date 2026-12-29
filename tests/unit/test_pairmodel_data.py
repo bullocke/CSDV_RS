@@ -618,3 +618,47 @@ def test_blocks_and_cache_from_the_command_line(
     other = runner.invoke(pair, [*args[:-14], "--val-share", "0.5", *args[-14:]])
     assert other.exit_code != 0
     assert "split differs" in other.output
+
+
+def test_save_and_reuse_blocks_from_cli(lattice_chips: Path, tmp_path: Path) -> None:
+    """Plan against synthetic rasters without starting a training run."""
+    from click.testing import CliRunner
+
+    from csdv_core.pairmodel.cli import pair
+
+    table = lattice_chips / "chips.parquet"
+    frame = pd.read_parquet(table)
+    frame["run"] = "fixture"
+    frame["window_id"] = "fixture:" + frame.window_id
+    frame.to_parquet(table, index=False)
+    (lattice_chips / "sites.csv").write_text("unit,role\nqa,train\nqb,train\nqz,test\n")
+    runner = CliRunner()
+    splits = tmp_path / "splits"
+    common = ["train", "--chips-dir", str(lattice_chips), "--dry-run"]
+    first = runner.invoke(
+        pair,
+        [
+            *common,
+            "--split",
+            "blocks",
+            "--block-chips",
+            "2",
+            "--val-share",
+            "0.25",
+            "--save-split",
+            str(splits),
+        ],
+    )
+    assert first.exit_code == 0, first.output
+    (path,) = splits.glob("*/manifest.json")
+    assert path.parent.name in first.output
+    spec = json.loads(path.read_text())
+    assert spec["test_units"] == ["qz"]
+    assert len(spec["assignments"]) == 48
+    assert set(spec["assignments"].values()) == {"train", "val", "test", "dropped"}
+    second = runner.invoke(pair, [*common, "--saved-split", str(path), "--seed", "91"])
+    assert second.exit_code == 0, second.output
+    assert path.parent.name in second.output
+    for output in [first.output, second.output]:
+        assert "Every chip file is there." in output
+        assert "test: 1 units, 16 chips, 32 samples (qz)" in output
