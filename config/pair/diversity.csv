@@ -1,0 +1,19 @@
+# Do labels from 24 new, varied places help the model on forest it has never seen?
+# The labels, settings, seeds and splits of wind_c_collection (config/pair/collection.csv)
+# with one change: 745 more training chips from 18 new places (label run "diversity").
+# Their samples without loss get 10% of the draws, taken from the other draws without
+# loss. Their losses are drawn like all others, about 4.6% of the draws.
+#
+# The saved splits keep every older chip on its side. The rescore rows score the two
+# models that exist on the same test labels: the old reserved places and the 6 new ones.
+#
+# merged_wind_diversity holds merged_wind_collection, the new chips and the splits.
+#
+# Submit, about 3.5 hours of GPU for each training:
+#   scripts/chpc/submit_pair_defoliation.sh --table config/pair/diversity.csv \
+#       --no-smoke --time 08:00:00
+run,kind,labels,dates,unit,seed,model,batch,notes,train_args
+wind_c_diversity_s0,score,merged_wind_diversity,2,q4412328,0,,yes,wind_c_collection seed 0 with the 24 new places,--hold-role test --run-draws stable_forest=0.15 --run-draws diversity=0.10 --run-share collection=0.05 --saved-split {labels}/splits/83367f26e34235a31e5ac6b1f35b491399cb9d609e1de2bbb0fea269978fc544/manifest.json --patience 40 --max-val-samples 4000
+wind_c_diversity_s1,score,merged_wind_diversity,2,q4412328,1,,yes,wind_c_collection seed 1 with the 24 new places,--hold-role test --run-draws stable_forest=0.15 --run-draws diversity=0.10 --run-share collection=0.05 --saved-split {labels}/splits/8502aa7b9e89a319c2a3b81569a101e962f8dcd7a82f068936d4da7799cab3b2/manifest.json --patience 40 --max-val-samples 4000
+wind_c_collection_s0_on_diversity,rescore,merged_wind_diversity,2,q4412328,0,wind_c_collection_s0,yes,The model without them on the same test labels,
+wind_c_collection_s1_on_diversity,rescore,merged_wind_diversity,2,q4412328,1,wind_c_collection_s1,yes,The model without them on the same test labels,
